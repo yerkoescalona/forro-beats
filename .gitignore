@@ -1,0 +1,27 @@
+# No audio in git: only code, annotations (beat times), configs and reports.
+*.mp3
+*.flac
+*.wav
+*.m4a
+*.aac
+*.ogg
+*.opus
+*.aiff
+*.aif
+*.wma
+
+# Never commit a Mixxx library or its backups.
+*.sqlite
+*.sqlite-*
+*.sqlite.bak*
+
+# Local environments, caches, third-party checkouts, model weights
+.venv/
+__pycache__/
+*.pyc
+*.ckpt
+*.onnx
+.cache/
+scratch/
+
+
