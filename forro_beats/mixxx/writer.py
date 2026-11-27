@@ -90,20 +90,40 @@ def track_lag(path: Path, options: Options) -> tuple[int | None, str]:
     return lag, source
 
 
-def own_grid_history(row: TrackRow, beats, lag: int, halve: bool) -> str:
+def own_grid_history(row: TrackRow, beats, lag: int, halve: bool, halve_above: float) -> str:
     """How a stored forro-beats grid from the same model relates to the grids it could have written:
     'halving changed', 'shifted' (moved half a beat) or 'edited'."""
     stored = bytes(row.beats)
-    for halve_it in (halve, not halve):
+    choices = [(halve, halve_above), (not halve, halve_above)]
+    if "|halved=1" in row.beats_sub_version:
+        choices.append((True, None))  # written when halving took the whole track
+    for halve_it, above in choices:
         try:
-            grid = build_grid(beats.times, beats.numbers, halve_it)
+            grid = build_grid(beats.times, beats.numbers, halve_it, halve_above=above)
         except Exception:
             continue
-        if halve_it != halve and grid_times(grid, row, lag)[2] == stored:
+        if (halve_it, above) != (halve, halve_above) and grid_times(grid, row, lag)[2] == stored:
             return "halving changed"
         if grid_times(shift_half_beat(grid), row, lag)[2] == stored:
             return "shifted"
     return "edited"
+
+
+def irregular_halving(unhalved: np.ndarray, grid) -> str:
+    """'' if the halved stretches, all together, are a steady grid at half the tracker's tempo there;
+    else their tempo. Not so in 3/4, say, where every other beat is not steady, or where the tracker
+    counted three or four times."""
+    def bpm(t):
+        inside = np.zeros(len(t), dtype=bool)
+        for start, end in grid.halved_spans:
+            inside |= (t >= start) & (t <= end)
+        ibis = np.diff(t)[inside[:-1] & inside[1:]]
+        return 60.0 / float(np.median(ibis)) if len(ibis) else float("nan")
+
+    before, after = bpm(unhalved), bpm(grid.times)
+    if abs(np.log(after / (before / 2))) <= np.log(1.08):
+        return ""
+    return f"{after:.0f} BPM where {before:.0f} was halved"
 
 
 def plan_track(row: TrackRow, provider, options: Options) -> dict:
@@ -133,12 +153,11 @@ def plan_track(row: TrackRow, provider, options: Options) -> dict:
     if len(beats.times) < MIN_BEATS:
         return {**out, "action": "skip", "reason": "too few beats"}
 
-    bt_bpm = 60.0 / float(np.median(np.diff(beats.times)))
-    halve = bt_bpm > options.halve_above
-    grid = build_grid(beats.times, beats.numbers, halve)
-    if halve and abs(np.log(grid.bpm / (bt_bpm / 2))) > np.log(1.08):
-        # e.g. a track in 3/4: every other beat is not a steady half-tempo grid
-        return {**out, "action": "skip", "reason": f"halving gave an irregular grid ({grid.bpm:.0f} BPM)"}
+    grid = build_grid(beats.times, beats.numbers, True, halve_above=options.halve_above)
+    halve = grid.halved
+    irregular = irregular_halving(build_grid(beats.times, beats.numbers, False).times, grid) if halve else ""
+    if irregular:
+        return {**out, "action": "skip", "reason": f"halving gave an irregular grid ({irregular})"}
     new_times, version, blob = grid_times(grid, row, lag)
     stored = row.beat_times(lag)
     agree = agreement(stored, new_times, AGREEMENT_WINDOW)
@@ -158,7 +177,7 @@ def plan_track(row: TrackRow, provider, options: Options) -> dict:
             if not options.replace_other_models:
                 return {**out, "action": "skip", "reason": f"written by forro-beats with model {model}, kept"}
         else:
-            history = own_grid_history(row, beats, lag, halve)
+            history = own_grid_history(row, beats, lag, halve, options.halve_above)
             if history == "halving changed":
                 reason = "replacing a forro-beats grid: halving changed"
             elif history == "shifted" and not options.include_edited:

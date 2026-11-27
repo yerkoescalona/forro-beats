@@ -3,13 +3,15 @@
 Convention: lag = libsndfile frame - Mixxx frame (forro_beats.grid.mixxx_frames applies it).
 Mixxx 2.5 decodes MP3 with libmad, which skips the Xing/Info frame but keeps the encoder
 delay and the 529-sample decoder delay; libsndfile (mpg123) removes both, reading the delay
-from the LAME tag. Lossless formats decode sample-identically.
+from the LAME tag. Lossless formats decode sample-identically. Ogg Vorbis starts on the same
+frame in both (libvorbisfile in Mixxx): 0 frames measured on 12 files.
 """
 
 from pathlib import Path
 
 DECODER_DELAY = 529  # mpg123/LAME decoder delay of the MP3 synthesis filterbank, in samples
 LOSSLESS = {".flac", ".wav", ".aif", ".aiff"}
+VORBIS = {".ogg"}
 
 _BITRATES_KBPS = {  # Layer III
     1: [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320],
@@ -78,6 +80,8 @@ def decoder_lag(path: str | Path) -> tuple[int | None, str]:
     suffix = Path(path).suffix.lower()
     if suffix in LOSSLESS:
         return 0, "lossless-assumed"
+    if suffix in VORBIS:
+        return 0, "vorbis-assumed"
     if suffix != ".mp3":
         return None, "unsupported format"
     tag = lame_tag(path)

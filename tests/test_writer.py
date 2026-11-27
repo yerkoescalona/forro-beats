@@ -1,8 +1,11 @@
 import csv
 import sqlite3
 
+import numpy as np
 import pytest
 from conftest import FakeProvider, add_track, make_db, mp3_bytes, steady_beats
+
+from forro_beats.beatfile import Beats
 
 from forro_beats.mixxx.library import read_tracks
 from forro_beats.mixxx.proto import BEAT_GRID, BEAT_MAP, decode, encode_beat_grid
@@ -103,6 +106,37 @@ def test_above_130_bpm_is_halved(lib):
     assert p["halved"] == 0
     p = one(db, FakeProvider(default=steady_beats(bpm=125, n=400)), halve_above=120)
     assert p["halved"] == 1
+
+
+def partly_double(n=260, spans=((40, 60), (120, 140))) -> Beats:
+    """A live xote speeding up from 76 to 78 BPM, the tracker counting double inside spans."""
+    beats = 2.0 + np.concatenate([[0], np.cumsum(60.0 / np.linspace(76, 78, n - 1))])
+    mids = beats[:-1] + np.diff(beats) / 2
+    inside = np.any([(mids > a) & (mids < b) for a, b in spans], axis=0)
+    times = np.round(np.sort(np.concatenate([beats, mids[inside]])), 6)
+    return Beats(times, np.where(np.isin(times, beats[::2]), 1, 2))
+
+
+def test_only_stretches_above_130_bpm_are_halved(lib):
+    tmp, db = lib
+    add_track(db, mp3(tmp, "xote.mp3"))
+    p = one(db, FakeProvider(default=partly_double()))
+    assert (p["action"], p["halved"]) == ("write", 1)
+    assert float(p["new_bpm"]) == pytest.approx(77, abs=1) and p["sub_version"] == OURS + "|halved=1"
+
+
+def test_our_grid_halved_throughout_is_replaced(lib):
+    from forro_beats.grid import build_grid
+    from forro_beats.mixxx.writer import grid_times
+
+    tmp, db = lib
+    add_track(db, mp3(tmp, "xote.mp3"))
+    beats = partly_double(n=300, spans=((0, 100),))  # median above 130: halved throughout before
+    (row,) = rows(db)
+    version, blob = grid_times(build_grid(beats.times, beats.numbers, True), row, -1105)[1:]
+    store(db, version, OURS + "|halved=1", blob)
+    p = one(db, FakeProvider(default=beats))
+    assert (p["action"], p["reason"], p["halved"]) == ("write", "replacing a forro-beats grid: halving changed", 1)
 
 
 def test_grid_that_already_agrees_is_kept(lib):

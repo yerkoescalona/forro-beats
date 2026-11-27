@@ -55,3 +55,82 @@ def test_cues_half_a_beat_off_move_the_grid():
     g = build_grid(beats + 0.0, numbered(beats), halve_tempo=False)
     moved = shift_half_beat(g)
     assert abs(cue_phase(moved.times, cues)) < 0.05
+
+
+def doubled(times, spans):
+    """The tracker counting double inside spans (seconds): a beat added halfway between beats there."""
+    mids = times[:-1] + np.diff(times) / 2
+    inside = np.zeros(len(mids), dtype=bool)
+    for start, end in spans:
+        inside |= (mids > start) & (mids < end)
+    return np.sort(np.concatenate([times, mids[inside]]))
+
+
+@pytest.mark.parametrize("with_downbeats", [True, False])
+def test_only_the_stretches_counted_double_are_halved(with_downbeats):
+    beats = 1.0 + 60.0 / 77 * np.arange(260)  # a xote at 77 BPM, about 200 s
+    times = doubled(beats, [(40, 60), (120, 140)])
+    nums = None
+    if with_downbeats:
+        nums = np.full(len(times), 2)
+        nums[np.isin(times, beats[::2])] = 1
+    assert (60 / np.diff(build_grid(times, nums, True).times)).min() < 45  # halving it all
+    g = build_grid(times, nums, True, halve_above=130.0)
+    assert g.halved and len(g.halved_spans) == 2
+    bpm = 60 / np.diff(g.times)
+    assert bpm.min() > 60 and bpm.max() < 100
+    assert len(g.times) == len(beats) and np.max(np.abs(g.times - beats)) < 1e-6
+
+
+def test_a_track_counted_double_throughout_is_halved_as_before():
+    beats = 1.0 + 60.0 / 75 * np.arange(200)
+    times = doubled(beats, [(0, 1000)])
+    g = build_grid(times, numbered(times, 4), True, halve_above=130.0)
+    assert g.halved and g.bpm == pytest.approx(75, abs=0.01)
+    whole = build_grid(times, numbered(times, 4), True)
+    assert np.array_equal(g.times, whole.times) and g.anchor == whole.anchor
+
+
+def test_a_track_never_above_the_limit_is_left_alone():
+    times = 1.0 + 0.6 * np.arange(300)  # 100 BPM
+    g = build_grid(times, numbered(times), True, halve_above=130.0)
+    plain = build_grid(times, numbered(times), False)
+    assert not g.halved and g.halved_spans == []
+    assert np.array_equal(g.times, plain.times) and g.bpm == plain.bpm and g.anchor == plain.anchor
+
+
+def mixxx_local_bpm(times, span=4):
+    """Mixxx's local BPM at each beat: the 2 * span beats around it (BpmControl::updateLocalBpm)."""
+    lo = np.clip(np.arange(len(times)) - span, 0, max(0, len(times) - 1 - 2 * span))
+    hi = np.minimum(lo + 2 * span, len(times) - 1)
+    return 60.0 * (hi - lo) / (times[hi] - times[lo])
+
+
+def test_an_irregular_intro_gets_no_invented_beats():
+    # Beat This! before the band comes in: extra beats a sixteenth apart and a 0.56 s gap first.
+    intro = np.array([0.26, 0.82, 0.94, 1.28, 1.42, 1.84, 1.98, 2.10, 2.44, 2.54, 2.68])
+    beats = 3.0 + IBI * np.arange(150)
+    times = np.concatenate([intro, beats])
+    g = build_grid(times, numbered(times), True, halve_above=130.0)
+    assert np.isin(g.times[g.times < 3.0], intro).all()
+    assert g.filled == 0
+    assert mixxx_local_bpm(g.times).max() < 140
+    assert g.times[0] <= 3.0 and np.isin(beats, g.times).all()
+
+
+def test_a_steady_track_keeps_every_beat():
+    rng = np.random.default_rng(0)
+    beats = np.round(1.0 + IBI * np.arange(300) + rng.normal(0, 0.008, 300), 2)  # 50 fps, like Beat This!
+    extra = beats[10::9] - 0.14
+    times = np.sort(np.concatenate([beats, extra]))
+    g = build_grid(times, numbered(times), True, halve_above=130.0)
+    assert g.dropped == len(extra) and g.filled == 0
+    assert np.array_equal(g.times, beats)
+
+
+def test_a_single_missing_beat_in_a_steady_section_is_filled():
+    beats = 1.0 + IBI * np.arange(200)
+    times = np.delete(beats, 120)
+    g = build_grid(times, numbered(times), True, halve_above=130.0)
+    assert g.filled == 1 and len(g.times) == len(beats)
+    assert np.max(np.abs(g.times - beats)) < 1e-6

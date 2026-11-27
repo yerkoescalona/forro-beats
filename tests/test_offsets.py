@@ -26,4 +26,5 @@ def test_lossless_and_unsupported(tmp_path):
     assert decoder_lag(tmp_path / "a.flac") == (0, "lossless-assumed")
     assert decoder_lag(tmp_path / "a.WAV") == (0, "lossless-assumed")
     assert decoder_lag(tmp_path / "a.m4a") == (None, "unsupported format")
-    assert decoder_lag(tmp_path / "a.ogg") == (None, "unsupported format")
+    assert decoder_lag(tmp_path / "a.ogg") == (0, "vorbis-assumed")
+    assert decoder_lag(tmp_path / "a.opus") == (None, "unsupported format")
