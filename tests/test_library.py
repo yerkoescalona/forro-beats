@@ -131,3 +131,19 @@ def test_restore_refuses_while_mixxx_runs(tmp_path, monkeypatch):
     monkeypatch.setattr(library, "mixxx_running", lambda db: ["mixxx (pid 1)"])
     with pytest.raises(MixxxCheckError, match="running"):
         restore(tmp_path / "backup.sqlite", tmp_path / "mixxxdb.sqlite")
+
+
+def test_default_db_path_linux_flatpak(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    flatpak = touch(tmp_path / ".var" / "app" / "org.mixxx.Mixxx" / ".mixxx" / "mixxxdb.sqlite")
+    assert default_db_path() == flatpak
+    native = touch(tmp_path / ".mixxx" / "mixxxdb.sqlite")
+    assert default_db_path() == native
+
+
+def test_backups_in_the_same_second_get_their_own_files(tmp_path):
+    db_path = tmp_path / "mixxxdb.sqlite"
+    make_db(db_path).close()
+    first, second = backup(db_path, tmp_path / "b"), backup(db_path, tmp_path / "b")
+    assert first != second and first.is_file() and second.is_file()

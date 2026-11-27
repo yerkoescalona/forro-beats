@@ -5,14 +5,17 @@ description = "Beat and downbeat tracking for forró, and beat grids for DJ soft
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "beat-this==1.1.0",
     "numpy>=1.26",
     "mir_eval>=0.8",
     "soundfile>=0.12",
 ]
 
+[project.optional-dependencies]
+inference = ["beat-this==1.1.0"]
+
 [project.scripts]
 forro-beats = "forro_beats.cli:main"
+forro = "forro_beats.cli:main"
 
 [dependency-groups]
 dev = ["pytest>=8"]

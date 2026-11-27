@@ -58,3 +58,38 @@ def test_cache_dir_on_windows(tmp_path, monkeypatch):
     monkeypatch.setattr(inference.sys, "platform", "win32")
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     assert inference.default_cache_dir() == tmp_path / "forro-beats" / "beats"
+
+
+def test_missing_beat_this_says_which_extra_to_install(tmp_path, monkeypatch):
+    import sys
+
+    monkeypatch.setitem(sys.modules, "beat_this.inference", None)
+    audio = tmp_path / "a.wav"
+    sf.write(audio, np.zeros((22050, 2)), 22050)
+    with pytest.raises(inference.InferenceUnavailable, match=r"forro-beats\[inference\]"):
+        Tracker(cache_dir=tmp_path / "cache").beats_for(audio)
+
+
+def test_cache_survives_retagging_and_renaming(tmp_path):
+    from conftest import mp3_bytes
+
+    audio = tmp_path / "a.mp3"
+    audio.write_bytes(mp3_bytes(id3=True))
+    tracker = Tracker("final0", cache_dir=tmp_path / "cache")
+    before = tracker.cache_path(audio)
+    audio.write_bytes(mp3_bytes(id3=False))  # tag removed: new size and mtime, same audio
+    assert tracker.cache_path(audio) == before
+
+
+def test_old_cache_entry_is_copied_to_the_new_key(tmp_path):
+    audio = tmp_path / "a.wav"
+    sf.write(audio, np.zeros((22050, 2)), 22050)
+    tracker = Tracker("final0", cache_dir=tmp_path / "cache")
+    tracker._a2b = model = FakeModel()
+    legacy = tracker.legacy_cache_path(audio)
+    legacy.parent.mkdir()
+    legacy.write_text("1.0\t1\n1.5\t2\n2.0\t1\n", encoding="utf-8")
+    assert legacy != tracker.cache_path(audio)
+    b = tracker.beats_for(audio)
+    assert list(b.times) == [1.0, 1.5, 2.0] and model.calls == 0
+    assert tracker.cache_path(audio).is_file() and legacy.is_file()

@@ -1,6 +1,7 @@
 """Plan and write Beat This! grids into a Mixxx library."""
 
 import csv
+import hashlib
 import os
 import re
 import sqlite3
@@ -14,7 +15,8 @@ import numpy as np
 from forro_beats import __version__
 from forro_beats.grid import build_grid, constant_grid_first_frame, mixxx_frames, shift_half_beat
 from forro_beats.inference import DecodeError
-from forro_beats.mixxx.library import TrackRow, write_beats
+from forro_beats.mixxx.gateway import Change, Changeset
+from forro_beats.mixxx.library import TrackRow
 from forro_beats.mixxx.offsets import decoder_lag
 from forro_beats.mixxx.proto import BEAT_GRID, BEAT_MAP, encode_beat_grid, encode_beat_map
 from forro_beats.text import fold
@@ -56,12 +58,15 @@ PLAN_COLUMNS = ["action", "reason", "track", "old_version", "old_bpm", "new_vers
                 "coverage", "regions", "agreement_f", "lag_frames", "lag_source", "sub_version", "path"]
 OURS = "forro_beats="
 STORED_MODEL = re.compile(r"beat_this=([^|]*)")
+STORED_SHA = re.compile(r"\|sha=([0-9a-f]+)")
 AGREEMENT_WINDOW = 0.07  # s
+EDGE_TOLERANCE = 0.001  # s
 MIN_BEATS = 4
 
 
-class LibraryChanged(RuntimeError):
-    """A track's stored grid changed between planning and writing."""
+def blob_sha(blob: bytes) -> str:
+    """The blob fingerprint written into the sub_version: first 12 hex digits of its sha1."""
+    return hashlib.sha1(bytes(blob)).hexdigest()[:12]
 
 
 def _norm(path) -> str:
@@ -107,6 +112,19 @@ def own_grid_history(row: TrackRow, beats, lag: int, halve: bool, halve_above: f
         if grid_times(shift_half_beat(grid), row, lag)[2] == stored:
             return "shifted"
     return "edited"
+
+
+def same_inside_span(stored: np.ndarray, new: np.ndarray, tolerance: float = EDGE_TOLERANCE) -> bool:
+    """Whether the stored beats inside the new grid's span [first, last new beat] are the new beats:
+    as many, each within tolerance of one. Beats outside the span (the edges) may differ."""
+    if len(new) == 0:
+        return False
+    inside = stored[(stored >= new[0] - tolerance) & (stored <= new[-1] + tolerance)]
+    if len(inside) != len(new):
+        return False
+    nearest = np.clip(np.searchsorted(new, inside), 1, len(new) - 1)
+    gap = np.minimum(np.abs(inside - new[nearest - 1]), np.abs(inside - new[nearest]))
+    return bool(np.all(gap <= tolerance))
 
 
 def irregular_halving(unhalved: np.ndarray, grid) -> str:
@@ -161,7 +179,8 @@ def plan_track(row: TrackRow, provider, options: Options) -> dict:
     new_times, version, blob = grid_times(grid, row, lag)
     stored = row.beat_times(lag)
     agree = agreement(stored, new_times, AGREEMENT_WINDOW)
-    sub_version = f"beat_this={provider.model_stem}|forro_beats={__version__}" + ("|halved=1" if halve else "")
+    sub_version = (f"beat_this={provider.model_stem}|forro_beats={__version__}" + ("|halved=1" if halve else "")
+                   + f"|sha={blob_sha(blob)}")
     out.update({
         "new_version": version, "new_bpm": f"{grid.bpm:.3f}", "halved": int(halve),
         "coverage": round(grid.coverage, 3), "regions": grid.regions, "agreement_f": round(agree, 3),
@@ -169,7 +188,6 @@ def plan_track(row: TrackRow, provider, options: Options) -> dict:
     })
     if blob == bytes(row.beats):
         return {**out, "action": "skip", "reason": "unchanged"}
-    reason = ""
     if OURS in row.beats_sub_version:
         found = STORED_MODEL.search(row.beats_sub_version)
         model = found.group(1) if found else "unknown"
@@ -177,16 +195,37 @@ def plan_track(row: TrackRow, provider, options: Options) -> dict:
             if not options.replace_other_models:
                 return {**out, "action": "skip", "reason": f"written by forro-beats with model {model}, kept"}
         else:
-            history = own_grid_history(row, beats, lag, halve, options.halve_above)
-            if history == "halving changed":
-                reason = "replacing a forro-beats grid: halving changed"
-            elif history == "shifted" and not options.include_edited:
-                return {**out, "action": "skip", "reason": "moved half a beat after forro-beats wrote it, kept"}
-            elif history == "edited" and not options.include_edited:
-                return {**out, "action": "skip", "reason": "edited in Mixxx after forro-beats wrote it"}
+            # Our own untouched grids are replaced whatever the agreement; edited ones are the user's.
+            reason = own_grid_reason(row, beats, lag, halve, options, stored, new_times)
+            if reason.startswith("replacing"):
+                return {**out, "action": "write", "reason": reason}
+            elif not options.include_edited:
+                return {**out, "action": "skip", "reason": reason}
     if agree >= options.max_agreement:
         return {**out, "action": "skip", "reason": "current grid already agrees"}
-    return {**out, "action": "write", "reason": reason}
+    return {**out, "action": "write", "reason": ""}
+
+
+def own_grid_reason(row: TrackRow, beats, lag: int, halve: bool, options: Options, stored: np.ndarray,
+                    new_times: np.ndarray) -> str:
+    """For a grid forro-beats wrote with the same model: a 'replacing ...' reason when it is still
+    ours as written, else why it is kept (the user edited it)."""
+    edited = "edited in Mixxx after forro-beats wrote it"
+    shifted = "moved half a beat after forro-beats wrote it, kept"
+    found = STORED_SHA.search(row.beats_sub_version)
+    if found:
+        if found.group(1) == blob_sha(row.beats):
+            return "replacing an older forro-beats grid"
+        history = own_grid_history(row, beats, lag, halve, options.halve_above)
+        return shifted if history == "shifted" else edited
+    history = own_grid_history(row, beats, lag, halve, options.halve_above)
+    if history == "halving changed":
+        return "replacing a forro-beats grid: halving changed"
+    if history == "shifted":
+        return shifted
+    if same_inside_span(stored, new_times):
+        return "replacing an older forro-beats grid (edges only)"
+    return edited
 
 
 def plan_library(rows: list[TrackRow], provider, options: Options, progress=None) -> list[dict]:
@@ -221,31 +260,33 @@ def write_plan(plan: list[dict], path: Path) -> None:
         w.writerows(plan)
 
 
-def apply(db_path: Path, plan: list[dict], rows: dict[Path, TrackRow], lock: bool, log_path: Path) -> int:
-    """Write the plan's 'write' rows in one transaction and log the old values. Returns the count.
+GRID_COLUMNS = ("bpm", "bpm_lock", "beats_version", "beats_sub_version", "beats")
 
-    Refuses (LibraryChanged, nothing written) if a track's stored grid changed since planning.
-    The caller checks that Mixxx is not running and makes the backup first.
-    """
-    writes = [p for p in plan if p["action"] == "write"]
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(db_path)
-    try:
-        with db, log_path.open("w", newline="", encoding="utf-8-sig") as f:
-            w = csv.writer(f)
-            w.writerow(["track", "library_id", "old_bpm", "old_version", "old_sub_version", "old_beats_hex",
-                        "new_bpm", "new_version", "new_sub_version"])
-            for p in writes:
-                row = rows[Path(p["path"])]
-                now = db.execute("SELECT COALESCE(beats_version, ''), COALESCE(beats_sub_version, ''), beats "
-                                 "FROM library WHERE id = ?", (row.id,)).fetchone()
-                if now is None or (now[0], now[1], bytes(now[2] or b"")) != (
-                        row.beats_version, row.beats_sub_version, bytes(row.beats)):
-                    raise LibraryChanged(f"{p['track']}: its grid changed since planning; plan again")
-                write_beats(db, row.id, p["_bpm"], p["new_version"], p["sub_version"], p["_blob"],
-                            True if lock else None)
-                w.writerow([p["track"], row.id, row.bpm, row.beats_version, row.beats_sub_version,
-                            bytes(row.beats).hex(), p["_bpm"], p["new_version"], p["sub_version"]])
-    finally:
-        db.close()
-    return len(writes)
+
+def stored_values(db: sqlite3.Connection) -> dict[int, dict]:
+    """The grid columns of every library row as stored (NULLs kept), by library id."""
+    rows = db.execute(f"SELECT id, {', '.join(GRID_COLUMNS)} FROM library")
+    return {r[0]: dict(zip(GRID_COLUMNS, r[1:])) for r in rows}
+
+
+def _same(a, b) -> bool:
+    norm = (lambda v: bytes(v) if isinstance(v, (bytearray, memoryview)) else v)
+    return norm(a) == norm(b)
+
+
+def build_changeset(plan: list[dict], rows: dict[Path, TrackRow], stored: dict[int, dict], lock: bool,
+                    description: str = "forro-beats grids") -> Changeset:
+    """The plan's 'write' rows as library changes from their stored values; bpm_lock only with lock."""
+    changes = []
+    for p in plan:
+        if p["action"] != "write":
+            continue
+        row = rows[Path(p["path"])]
+        old = stored[row.id]
+        new = {"bpm": p["_bpm"], "beats_version": p["new_version"], "beats_sub_version": p["sub_version"],
+               "beats": p["_blob"]}
+        if lock:
+            new["bpm_lock"] = 1
+        changes += [Change("library", "id", row.id, column, old[column], value)
+                    for column, value in new.items() if not _same(old[column], value)]
+    return Changeset(description, changes)

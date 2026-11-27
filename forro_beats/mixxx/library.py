@@ -58,11 +58,27 @@ def db_candidates() -> list[Path]:
         return [support / "Containers" / "org.mixxx.mixxx" / "Data" / "Library" / "Application Support"
                 / "Mixxx" / "mixxxdb.sqlite",
                 support / "Application Support" / "Mixxx" / "mixxxdb.sqlite"]
-    return [Path.home() / ".mixxx" / "mixxxdb.sqlite"]
+    return [Path.home() / ".mixxx" / "mixxxdb.sqlite",
+            Path.home() / ".var" / "app" / "org.mixxx.Mixxx" / ".mixxx" / "mixxxdb.sqlite"]
 
 
 def default_db_path() -> Path | None:
     return next((p for p in db_candidates() if p.is_file()), None)
+
+
+def resolve_target(arg: str | Path | None, config=None) -> Path | None:
+    """A library path from a path or a configured target name; without one, the configured
+    default target, else the first existing candidate. None when nothing is found."""
+    targets = config.targets if config is not None else {}
+    if arg is not None:
+        text = str(arg)
+        return targets[text] if text in targets else Path(text).expanduser()
+    default = config.default_target if config is not None else None
+    if default is not None:
+        if default not in targets:
+            raise ValueError(f"default_target {default!r} is not in [mixxx.targets]")
+        return targets[default]
+    return default_db_path()
 
 
 def _run(command: list[str]) -> subprocess.CompletedProcess:
@@ -145,7 +161,10 @@ def processes_using(path: Path) -> list[str]:
 
 def backup(path: Path, backup_dir: Path) -> Path:
     backup_dir.mkdir(parents=True, exist_ok=True)
-    dest = backup_dir / f"{path.stem}-{datetime.now():%Y%m%d-%H%M%S}{path.suffix}"
+    stem = f"{path.stem}-{datetime.now():%Y%m%d-%H%M%S}"
+    dest, n = backup_dir / f"{stem}{path.suffix}", 1
+    while dest.exists():  # two backups in the same second
+        dest, n = backup_dir / f"{stem}-{n}{path.suffix}", n + 1
     src = connect_read_only(path)
     dst = sqlite3.connect(dest)
     src.backup(dst)

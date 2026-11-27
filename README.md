@@ -10,19 +10,73 @@ right steps of the bar on all 10 tracks; Mixxx 2.5 with the author's analyser se
 
 ## Install on Windows
 
-You need [uv](https://docs.astral.sh/uv/). In PowerShell:
+You need [uv](https://docs.astral.sh/uv/). There are two installs:
+
+- **with `[inference]`**: everything, including Beat This! and PyTorch (CPU), so the download is large.
+  Needed to analyse audio (`forro-beats beats`, and `forro-beats mixxx` without `--beats-dir`).
+- **core** (no extra): reading and writing Mixxx libraries, `forro doctor`, and `forro-beats mixxx
+  --beats-dir` with beats computed elsewhere. No PyTorch. Use this in a notebook or on a machine that
+  only applies grids.
+
+In PowerShell:
 
 ```powershell
-uv tool install --python 3.13 C:\path\to\forro_beats-0.1.0.dev0-py3-none-any.whl
+uv tool install --python 3.13 "C:\path\to\forro_beats-0.1.0.dev0-py3-none-any.whl[inference]"
 forro-beats --help
 ```
 
-If PowerShell does not find `forro-beats`, run `uv tool update-shell` and open a new terminal. Python
-3.13 is the version it was tested with.
+Leave out `[inference]` for the core install. In a notebook or any other Python environment,
+`pip install forro_beats-0.1.0.dev0-py3-none-any.whl` gives the core install. A command that needs a model
+without the extra stops with a message that says to install `forro-beats[inference]`.
 
-This installs PyTorch (CPU), so the download is large. To use a fine-tuned checkpoint (for example
-`forro-ft1.ckpt`), copy it anywhere and pass it with `--model`. Without `--model`, the standard Beat This!
-model `final0` is downloaded on first use.
+If PowerShell does not find `forro-beats`, run `uv tool update-shell` and open a new terminal. Python
+3.13 is the version it was tested with. The package installs two names for the same command:
+`forro-beats` and the shorter `forro`.
+
+To use a fine-tuned checkpoint (for example `forro-ft1.ckpt`), copy it anywhere and pass it with
+`--model`. Without `--model`, the standard Beat This! model `final0` is downloaded on first use.
+
+## Check the setup: `forro doctor`
+
+```powershell
+forro doctor
+```
+
+It only reads. It reports the OS, Python and SQLite versions, the Mixxx installs it finds and their
+versions, and each Mixxx library it finds: schema version, journal mode, track count, which programs
+have it open, and whether forro-beats may write to it, with the reasons if not. `--db PATH` or
+`--target NAME` picks the library to check; `--json report.json` also saves the report. Exit code 0 means
+all fine, 1 warnings only (for example: Mixxx is open, or a Mixxx version whose grid timing was not
+checked), 2 a problem that blocks writing to the default library.
+
+Writes are refused while Mixxx (or any program, on Linux) has the library open, and for a library
+whose Mixxx schema version forro-beats does not know (it knows 39, Mixxx 2.5). After checking that a
+newer schema did not change the tables it writes, allow it with `--allow-schema N`.
+
+## Config file (optional)
+
+forro-beats reads `%APPDATA%\forro\config.toml` on Windows, `~/.config/forro/config.toml` elsewhere,
+or the file named by the `FORRO_CONFIG` environment variable. Without one, it uses the defaults. Every
+field is optional:
+
+```toml
+music_roots = ["~/Music"]
+backup_dir = "~/forro-backups"
+
+[mixxx]
+default_target = "main"        # which of the targets below to use when none is given
+allow_schemas = []             # extra Mixxx schema versions to accept for writing
+verified_builds = ["2.5.0"]    # Mixxx versions whose grid timing you checked
+binaries = ["~/.local/opt/mixxx-2.6/bin/mixxx"]   # more Mixxx executables for doctor to report
+
+[mixxx.targets]
+main = "~/.mixxx/mixxxdb.sqlite"
+copy = "~/lab/mixxxdb-copy.sqlite"
+```
+
+`forro doctor --target copy` checks a named library. `--target NAME` works the same way for
+`forro-beats mixxx`, `mixxx-undo`, `mixxx-restore` and `mixxx-triggers`. `doctor` reports each of
+`binaries` like the Mixxx it finds on the PATH, with its version and whether that build is verified.
 
 ## First run: a dry run
 
@@ -56,21 +110,57 @@ forro-beats mixxx --model C:\path\to\forro-ft1.ckpt --only "feira de mangaio" --
 ```
 
 It refuses to write while Mixxx is running, or when it cannot check that. Before writing, it makes a
-read-only backup in a `forro-beats-backups` folder next to the library. Then it writes all grids in one
-transaction and saves a log of the old values next to the plan. Add `--lock` to lock the BPM of the
-written tracks, so Mixxx does not replace them. If Mixxx is set to re-analyse tracks when analyser settings
-change, you get a warning that suggests `--lock`.
+read-only backup in a `forro-beats-backups` folder next to the library (or in `backup_dir` from the
+config, or `--backup-dir`). Then it writes all grids in one transaction and saves a change log (a
+`.jsonl` file with every old and new value) next to the plan. A track whose grid changed between the
+plan and the write (you edited it in Mixxx meanwhile, say) is skipped and its reason printed; the
+others are written. Add `--lock` to lock the BPM of the written tracks, so Mixxx does not replace them.
+If Mixxx is set to re-analyse tracks when analyser settings change, you get a warning that suggests
+`--lock`.
+
+Each grid written carries a fingerprint of itself in Mixxx's `beats_sub_version`
+(`beat_this=MODEL|forro_beats=VERSION|sha=...`). A later run compares it with the stored grid: when they
+match, the grid is still exactly what forro-beats wrote, and it is replaced with the new one; when they
+do not, you edited it in Mixxx, and it is kept.
 
 ## Undo
 
-The apply step prints the exact command. With Mixxx closed:
+The apply step prints the exact commands. With Mixxx closed:
+
+```powershell
+forro-beats mixxx-undo "C:\Users\you\AppData\Local\forro-beats\plans\mixxxdb-20261029-210000-123456-apply.jsonl"
+```
+
+This puts back the old values from the change log, track by track, where the grid is still the one
+forro-beats wrote; tracks you changed in Mixxx since are skipped and listed. It makes a backup first and
+writes its own change log.
+
+To put the whole library back as it was at the backup, including anything else you changed in Mixxx
+after it:
 
 ```powershell
 forro-beats mixxx-restore "C:\Users\you\AppData\Local\Mixxx\forro-beats-backups\mixxxdb-20261029-210000.sqlite"
 ```
 
-This puts the whole library back as it was at the backup, including anything else you changed in Mixxx
-after it.
+## Logging Mixxx's own changes (optional)
+
+```powershell
+forro-beats mixxx-triggers install
+forro-beats mixxx-triggers status
+forro-beats mixxx-triggers remove
+```
+
+`install` adds SQLite triggers to the library that record what Mixxx itself changes: tracks added,
+removed, hidden or unhidden, files moved, and grids changed (by analysis or by hand). Each change becomes
+a row in a `forro_events` table (time, track, kind). forro-beats' own writes are not recorded there; they
+have their change logs. Like every write, `install` and `remove` refuse while Mixxx is running and make
+a backup first. `remove --drop-tables` also deletes the recorded events.
+
+**Remove the triggers before upgrading Mixxx.** A new Mixxx version may change its tables on first start,
+and SQLite refuses some of those changes while a trigger refers to the columns involved, so the upgrade
+could fail. Install them again after the upgrade. `forro doctor` warns while they are installed, and
+reports a blocking problem if the triggers are there but their `forro_events` table is not (then every
+Mixxx change they fire on fails): run `mixxx-triggers remove` at once.
 
 ## What it skips, and why
 
@@ -83,12 +173,18 @@ after it.
 | unchanged | the stored grid is exactly what forro-beats would write |
 | written by forro-beats with model M, kept | forro-beats wrote this grid before with another model; `--replace-other-models` replaces it. Hand edits of such grids cannot be detected, so the flag replaces those too |
 | moved half a beat after forro-beats wrote it, kept | the grid forro-beats wrote (same model) now sits half a beat away, so you moved it on purpose; `--include-edited` replaces it anyway |
-| edited in Mixxx after forro-beats wrote it | forro-beats wrote this track before with the same model and the grid is now different, so you probably fixed it by hand; `--include-edited` replaces it anyway |
-| current grid already agrees | the current grid already matches the new one (F-measure ≥ 0.9 within 70 ms); `--max-agreement` changes the limit |
+| edited in Mixxx after forro-beats wrote it | forro-beats wrote this track before with the same model and the grid is no longer what it wrote, so you probably fixed it by hand; `--include-edited` replaces it anyway |
+| current grid already agrees | a grid forro-beats did not write (or one you edited) already matches the new one (F-measure ≥ 0.9 within 70 ms); `--max-agreement` changes the limit |
 | halving gave an irregular grid | see below |
 
-One case is written although forro-beats wrote it before: a grid from the same model that differs only
-because the halving rule now decides otherwise ("replacing a forro-beats grid: halving changed").
+A grid forro-beats wrote with the same model and that nobody changed since is replaced whenever the new
+one differs, however well they agree ("replacing an older forro-beats grid"). Grids written before the
+fingerprint existed are recognised by rebuilding them: one that differs only because the halving rule now
+decides otherwise ("replacing a forro-beats grid: halving changed"), or only by beats before the first or
+after the last new beat ("replacing an older forro-beats grid (edges only)"), is replaced too.
+
+Beat This! results are cached per model and per audio content, not per file: re-tagging or moving a
+file keeps its cached beats.
 
 **Tempo:** if Beat This! counts more than 130 BPM, the track is treated as a xote counted double and
 written at half tempo: the author's rule of thumb is that nobody dances forró above 130 BPM.

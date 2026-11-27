@@ -7,11 +7,18 @@ from conftest import FakeProvider, add_track, make_db, mp3_bytes, steady_beats
 
 from forro_beats.beatfile import Beats
 
-from forro_beats.mixxx.library import read_tracks
-from forro_beats.mixxx.proto import BEAT_GRID, BEAT_MAP, decode, encode_beat_grid
-from forro_beats.mixxx.writer import Options, apply, plan_library, plan_track, write_plan
+from forro_beats.mixxx import gateway
+from forro_beats.mixxx.library import connect_read_only, read_tracks
+from forro_beats.mixxx.proto import BEAT_GRID, BEAT_MAP, decode, encode_beat_grid, encode_beat_map
+from forro_beats.mixxx.writer import (Options, blob_sha, build_changeset, plan_library, plan_track, stored_values,
+                                      write_plan)
 
 OURS = "beat_this=fake|forro_beats=0.1.0.dev0"
+
+
+def ours(p, halved=False):
+    """The sub_version written for plan row p."""
+    return OURS + ("|halved=1" if halved else "") + f"|sha={blob_sha(p['_blob'])}"
 
 
 @pytest.fixture
@@ -43,7 +50,7 @@ def test_new_grid_is_written(lib):
     assert (p["action"], p["reason"]) == ("write", "")
     assert p["lag_frames"] == -1105 and p["lag_source"] == "lame-header"
     assert p["new_version"] == BEAT_GRID and float(p["new_bpm"]) == pytest.approx(107, abs=0.01)
-    assert p["sub_version"] == OURS and p["halved"] == 0
+    assert p["sub_version"] == ours(p) and p["halved"] == 0
     # Mixxx keeps the 1105-frame delay: its first beat is later than Beat This!'s 2.0 s
     first = decode(BEAT_GRID, p["_blob"])["first_frame"]
     period = 44100 * 60 / 107
@@ -101,7 +108,7 @@ def test_above_130_bpm_is_halved(lib):
     add_track(db, mp3(tmp, "xote.mp3"))
     p = one(db, FakeProvider(default=steady_beats(bpm=136, n=400)))
     assert p["halved"] == 1 and float(p["new_bpm"]) == pytest.approx(68, abs=0.01)
-    assert p["sub_version"] == OURS + "|halved=1"
+    assert p["sub_version"] == ours(p, halved=True)
     p = one(db, FakeProvider(default=steady_beats(bpm=125, n=400)))
     assert p["halved"] == 0
     p = one(db, FakeProvider(default=steady_beats(bpm=125, n=400)), halve_above=120)
@@ -122,7 +129,7 @@ def test_only_stretches_above_130_bpm_are_halved(lib):
     add_track(db, mp3(tmp, "xote.mp3"))
     p = one(db, FakeProvider(default=partly_double()))
     assert (p["action"], p["halved"]) == ("write", 1)
-    assert float(p["new_bpm"]) == pytest.approx(77, abs=1) and p["sub_version"] == OURS + "|halved=1"
+    assert float(p["new_bpm"]) == pytest.approx(77, abs=1) and p["sub_version"] == ours(p, halved=True)
 
 
 def test_our_grid_halved_throughout_is_replaced(lib):
@@ -200,20 +207,53 @@ def test_no_beats_file(lib):
     assert one(db, FakeProvider())["reason"] == "no beats file"
 
 
-def test_apply_writes_and_logs(lib):
-    tmp, db = lib
-    track = add_track(db, mp3(tmp, "a.mp3"), bpm=99.0, version=BEAT_GRID, sub_version="mixxx",
-                      beats=encode_beat_grid(99.0, 0))
+def apply_plan(tmp, db, lock=False, change=None):
+    """Plan, optionally change the library behind the plan's back, then write through the gateway."""
     by_path = read_tracks(db)
+    stored = stored_values(db)
     plan = plan_library(list(by_path.values()), FakeProvider(default=steady_beats()), Options())
-    assert apply(tmp / "mixxxdb.sqlite", plan, by_path, lock=True, log_path=tmp / "log.csv") == 1
-    check = sqlite3.connect(tmp / "mixxxdb.sqlite")
+    if change:
+        db.execute(change)
+        db.commit()
+    db.close()
+    changeset = build_changeset(plan, by_path, stored, lock)
+    result = gateway.apply(tmp / "mixxxdb.sqlite", changeset, backup_dir=tmp / "backups", log_dir=tmp / "logs")
+    return plan, changeset, result
+
+
+def test_apply_writes_and_logs(tmp_path):
+    db = make_db(tmp_path / "mixxxdb.sqlite")
+    track = add_track(db, mp3(tmp_path, "a.mp3"), bpm=99.0, version=BEAT_GRID, sub_version="mixxx",
+                      beats=encode_beat_grid(99.0, 0))
+    plan, changeset, result = apply_plan(tmp_path, db, lock=True)
+    assert {c.column for c in changeset.changes} == {"bpm", "bpm_lock", "beats_version", "beats_sub_version",
+                                                     "beats"} - {"beats_version"}  # BeatGrid before and after
+    assert {c.key for c in result.written} == {track} and result.skipped == []
+    check = sqlite3.connect(tmp_path / "mixxxdb.sqlite")
     bpm, sub, blob, lock = check.execute(
         "SELECT bpm, beats_sub_version, beats, bpm_lock FROM library WHERE id = ?", (track,)).fetchone()
     check.close()
-    assert (sub, blob, lock) == (OURS, plan[0]["_blob"], 1) and bpm == pytest.approx(107, abs=0.01)
-    log = list(csv.DictReader((tmp / "log.csv").open(encoding="utf-8-sig")))
-    assert log[0]["old_beats_hex"] == encode_beat_grid(99.0, 0).hex() and log[0]["old_sub_version"] == "mixxx"
+    assert (sub, blob, lock) == (ours(plan[0]), plan[0]["_blob"], 1) and bpm == pytest.approx(107, abs=0.01)
+    _, logged = gateway.read_log(result.log)
+    old = {c.column: c.old for c in logged}
+    assert old["beats"] == encode_beat_grid(99.0, 0) and old["beats_sub_version"] == "mixxx" and old["bpm_lock"] == 0
+
+
+def test_track_changed_after_planning_is_skipped_others_written(tmp_path):
+    db = make_db(tmp_path / "mixxxdb.sqlite")
+    a = add_track(db, mp3(tmp_path, "a.mp3"), bpm=99.0, version=BEAT_GRID, sub_version="mixxx",
+                  beats=encode_beat_grid(99.0, 0))
+    b = add_track(db, mp3(tmp_path, "b.mp3"), bpm=99.0, version=BEAT_GRID, sub_version="mixxx",
+                  beats=encode_beat_grid(99.0, 0))
+    _, _, result = apply_plan(tmp_path, db, change=f"UPDATE library SET beats = x'00' WHERE id = {b}")
+    assert {c.key for c in result.written} == {a}
+    assert {c.key for c, _ in result.skipped} == {b}
+    assert all("beats is" in reason for _, reason in result.skipped)
+    check = connect_read_only(tmp_path / "mixxxdb.sqlite")
+    try:
+        assert check.execute("SELECT beats, bpm FROM library WHERE id = ?", (b,)).fetchone() == (b"\x00", 99.0)
+    finally:
+        check.close()
 
 
 def store(db, version, sub_version, blob):
@@ -250,8 +290,8 @@ def test_our_grid_with_the_other_halving_choice_is_replaced(lib):
     store(db, unhalved["new_version"], "beat_this=fake|forro_beats=1", unhalved["_blob"])
     p = one(db, provider)
     assert (p["action"], p["reason"], p["halved"]) == ("write", "replacing a forro-beats grid: halving changed", 1)
-    # still subject to the agreement check
-    assert one(db, provider, max_agreement=0.5)["reason"] == "current grid already agrees"
+    # our own grid: the agreement check does not apply
+    assert one(db, provider, max_agreement=0.5)["action"] == "write"
 
 
 def test_our_grid_moved_half_a_beat_is_kept(lib):
@@ -274,3 +314,78 @@ def test_our_grid_edited_by_hand_is_still_kept(lib):
     store(db, BEAT_GRID, "beat_this=fake|forro_beats=0.0.1|halved=1", encode_beat_grid(103.0, 777))
     assert one(db)["reason"] == "edited in Mixxx after forro-beats wrote it"
     assert one(db, include_edited=True)["action"] == "write"
+
+
+def drifting() -> Beats:
+    """A band slowing down: written as a tempo-following map."""
+    times = 1.0 + np.concatenate([[0], np.cumsum(np.linspace(0.62, 0.60, 300))])
+    return Beats(np.round(times, 6), np.arange(len(times)) % 2 + 1)
+
+
+def test_our_untouched_grid_with_sha_is_replaced_even_when_it_agrees(lib):
+    tmp, db = lib
+    add_track(db, mp3(tmp, "a.mp3"))
+    first = decode(BEAT_GRID, one(db)["_blob"])["first_frame"]
+    older = encode_beat_grid(107.0, first + 88)  # what an older builder wrote, 2 ms away
+    store(db, BEAT_GRID, OURS + f"|sha={blob_sha(older)}", older)
+    p = one(db)
+    assert (p["action"], p["reason"]) == ("write", "replacing an older forro-beats grid")
+    assert p["agreement_f"] == 1.0
+
+
+def test_our_grid_with_sha_edited_in_mixxx_is_kept(lib):
+    tmp, db = lib
+    add_track(db, mp3(tmp, "a.mp3"))
+    written = encode_beat_grid(107.0, 1000)
+    store(db, BEAT_GRID, OURS + f"|sha={blob_sha(written)}", encode_beat_grid(107.0, 1500))
+    assert one(db)["reason"] == "edited in Mixxx after forro-beats wrote it"
+    assert one(db, include_edited=True)["action"] == "write"
+
+
+def test_our_grid_with_sha_moved_half_a_beat_is_labelled_shifted(lib):
+    from forro_beats.grid import build_grid, shift_half_beat
+    from forro_beats.mixxx.writer import grid_times
+
+    tmp, db = lib
+    add_track(db, mp3(tmp, "a.mp3"))
+    beats = steady_beats()
+    (row,) = rows(db)
+    version, blob = grid_times(shift_half_beat(build_grid(beats.times, beats.numbers, False)), row, -1105)[1:]
+    store(db, version, OURS + "|sha=0123456789ab", blob)
+    assert one(db)["reason"] == "moved half a beat after forro-beats wrote it, kept"
+
+
+def test_legacy_grid_differing_only_at_the_edges_is_replaced(lib):
+    tmp, db = lib
+    add_track(db, mp3(tmp, "live.mp3"))
+    provider = FakeProvider(default=drifting())
+    new = one(db, provider)
+    assert new["new_version"] == BEAT_MAP
+    frames = decode(BEAT_MAP, new["_blob"])["frames"]
+    period = frames[1] - frames[0]
+    older = encode_beat_map([frames[0] - period] + frames + [frames[-1] + period])  # one more beat each end
+    store(db, BEAT_MAP, OURS, older)
+    p = one(db, provider)
+    assert (p["action"], p["reason"]) == ("write", "replacing an older forro-beats grid (edges only)")
+    assert p["agreement_f"] >= 0.9
+
+
+def test_legacy_grid_shifted_15_ms_is_kept_as_edited(lib):
+    tmp, db = lib
+    add_track(db, mp3(tmp, "live.mp3"))
+    provider = FakeProvider(default=drifting())
+    frames = decode(BEAT_MAP, one(db, provider)["_blob"])["frames"]
+    store(db, BEAT_MAP, OURS, encode_beat_map([f + round(0.015 * 44100) for f in frames]))
+    assert one(db, provider)["reason"] == "edited in Mixxx after forro-beats wrote it"
+    # an edited grid is the user's, so the agreement check applies to it
+    assert one(db, provider, include_edited=True)["reason"] == "current grid already agrees"
+    assert one(db, provider, include_edited=True, max_agreement=1.01)["action"] == "write"
+
+
+def test_agreement_still_applies_to_mixxx_grids_with_a_sha_like_sub_version(lib):
+    tmp, db = lib
+    add_track(db, mp3(tmp, "a.mp3"))
+    first = decode(BEAT_GRID, one(db)["_blob"])["first_frame"]
+    mixxx_grid = encode_beat_grid(107.0, first + 88)
+    store(db, BEAT_GRID, f"mixxx|sha={blob_sha(mixxx_grid)}", mixxx_grid)
+    assert one(db)["reason"] == "current grid already agrees"
