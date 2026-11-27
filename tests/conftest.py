@@ -52,7 +52,7 @@ def make_db(path: Path) -> sqlite3.Connection:
         CREATE TABLE track_locations (id INTEGER PRIMARY KEY, location TEXT, fs_deleted INTEGER DEFAULT 0);
         CREATE TABLE library (id INTEGER PRIMARY KEY, location INTEGER, samplerate INTEGER, duration REAL,
             bpm REAL, bpm_lock INTEGER DEFAULT 0, beats_version TEXT, beats_sub_version TEXT, beats BLOB,
-            mixxx_deleted INTEGER DEFAULT 0);
+            mixxx_deleted INTEGER DEFAULT 0, comment TEXT, artist TEXT, title TEXT);
         CREATE TABLE cues (id INTEGER PRIMARY KEY, track_id INTEGER, type INTEGER, position INTEGER,
             length INTEGER, hotcue INTEGER, label TEXT, color INTEGER);
     """)
@@ -125,3 +125,22 @@ class FakeProvider:
     def beats_for(self, path):
         self.calls.append(Path(path))
         return self.beats.get(Path(path).stem, self.default)
+
+
+def ogg_tagged(path: Path, fields: dict[str, str], per_page: int = 255) -> Path:
+    """Ogg Vorbis header pages (CRC left zero) carrying the given comment fields."""
+    entries = [f"{k}={v}".encode() for k, v in fields.items()]
+    comment = b"\x03vorbis" + (4).to_bytes(4, "little") + b"test" + len(entries).to_bytes(4, "little")
+    comment += b"".join(len(e).to_bytes(4, "little") + e for e in entries)
+    lacing, data = [], b""
+    for p in (b"\x01vorbis" + bytes(23), comment, b"\x05vorbis"):
+        lacing += [255] * (len(p) // 255) + [len(p) % 255]
+        data += p
+    out, pos = b"", 0
+    for i in range(0, len(lacing), per_page):
+        chunk = lacing[i:i + per_page]
+        out += b"OggS\x00\x00" + bytes(8) + b"\x01\x00\x00\x00" + bytes(8) + bytes([len(chunk)]) + bytes(chunk)
+        out += data[pos:pos + sum(chunk)]
+        pos += sum(chunk)
+    path.write_bytes(out)
+    return path

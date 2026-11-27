@@ -14,7 +14,7 @@ from forro_beats.beatfile import write_beats
 from forro_beats.config import Config, ConfigError, load_config
 from forro_beats.inference import (BeatsDir, DecodeError, InferenceUnavailable, LibsndfileTooOld, Tracker,
                                    app_dir)
-from forro_beats.mixxx import events, gateway
+from forro_beats.mixxx import events, features, gateway, grid_transfer, match, playlist_tags
 from forro_beats.mixxx.gateway import GuardError, check_writable
 from forro_beats.mixxx.library import (MixxxCheckError, connect_read_only, db_candidates, read_tracks,
                                        reanalyze_enabled, resolve_target, restore)
@@ -102,6 +102,74 @@ def add_triggers(sub):
     add_backup_dir(p)
     add_allow_schema(p)
     p.set_defaults(func=run_triggers)
+
+
+def add_tags(sub):
+    p = sub.add_parser("mixxx-tags", help="add a #tag per Spotify playlist CSV to the Comment of the library "
+                                          "tracks in it",
+                       description="A library file is in a playlist when its SPOTIFY_URI tag names the same "
+                                   "track, else when its ISRC is the same. Tags are only added; nothing "
+                                   "already in a comment is removed. Then search Mixxx for `#vinil`, "
+                                   "`#vinil #bh` (both) or `#vinil -#bh`. Dry run by default.")
+    p.add_argument("playlists", nargs="+", type=playlist_arg, metavar="CSV=TAG",
+                   help="a playlist CSV exported from Spotify (Exportify) and its tag")
+    p.add_argument("-v", "--verbose", action="store_true", help="list playlist tracks not in the library")
+    add_write_options(p)
+    p.set_defaults(func=run_tags)
+
+
+def add_features(sub):
+    p = sub.add_parser("mixxx-features", help="fill Energy and Valence of the patched Mixxx 2.6 build "
+                                              "(table forro_track_features)",
+                       description="Energy and Valence (0-100) come from Spotify playlist CSVs (columns "
+                                   "Spotify Track Id, ISRC, Energy, Valence), matched by the files' "
+                                   "SPOTIFY_URI tag, else ISRC; or with --values from one CSV with columns "
+                                   "path, energy, valence, matched by exact location. Tracks the input does "
+                                   "not mention keep their values. Dry run by default.")
+    p.add_argument("csvs", nargs="*", type=Path, metavar="CSV", help="Spotify playlist export")
+    p.add_argument("--values", type=Path, metavar="CSV",
+                   help="Energy/Valence by file path (columns path, energy, valence), instead of playlist CSVs")
+    p.add_argument("--sample", type=int, default=5, help="changed rows to show (default: 5)")
+    add_write_options(p)
+    p.set_defaults(func=run_features, parser=p)
+
+
+def add_grid_export(sub):
+    p = sub.add_parser("mixxx-grid-export", help="save the forro-beats grids of a library to a JSON file "
+                                                 "(reads only)")
+    p.add_argument("out", type=Path, metavar="OUT.json")
+    p.add_argument("--under", type=Path, metavar="DIR", help="only tracks inside this folder")
+    add_library(p)
+    p.set_defaults(func=run_grid_export)
+
+
+def add_grid_import(sub):
+    p = sub.add_parser("mixxx-grid-import", help="copy grids from a mixxx-grid-export file into a library "
+                                                 "with the same files at the same paths",
+                       description="A grid is only copied onto the same file: same path, size and sample "
+                                   "rate. Grids locked here that forro-beats did not write are kept. Dry run "
+                                   "by default.")
+    p.add_argument("grids", type=Path, metavar="IN.json")
+    p.add_argument("-v", "--verbose", action="store_true", help="list skipped tracks")
+    add_write_options(p)
+    p.set_defaults(func=run_grid_import)
+
+
+def playlist_arg(value: str) -> tuple[Path, str]:
+    path, sep, tag = value.rpartition("=")
+    tag = tag.strip()
+    if not sep or not path or not tag or any(c.isspace() for c in tag):
+        raise argparse.ArgumentTypeError(f"expected CSV=TAG, got {value!r}")
+    return Path(path).expanduser(), tag if tag.startswith("#") else f"#{tag}"
+
+
+def add_write_options(p):
+    add_library(p)
+    p.add_argument("--apply", action="store_true", help="write; without it, only plan")
+    p.add_argument("--plan", type=Path, help="where to save the preview CSV of the changes (the change log "
+                                             "goes next to it)")
+    add_backup_dir(p)
+    add_allow_schema(p)
 
 
 def add_library(p):
@@ -242,16 +310,156 @@ def run_mixxx(args) -> int:
         print("nothing to write")
         return 0
     changeset = build_changeset(plan, rows, stored, args.lock, f"forro-beats mixxx: {len(writes)} grids")
+    return write_changeset(args, config, db_path, changeset, plan_path.parent, "grids")
+
+
+def write_changeset(args, config: Config, db_path: Path, changeset, log_dir: Path, what: str) -> int:
+    """gateway.apply, then what was written and how to undo it."""
     try:
         result = gateway.apply(db_path, changeset, backup_dir=backup_dir(args, config, db_path),
-                               log_dir=plan_path.parent, allow_schemas=allow(args, config))
+                               log_dir=log_dir, allow_schemas=allow(args, config))
     except GuardError as e:
         print(f"refusing to write: {e}", file=sys.stderr)
         return 2
-    report_result(result, "wrote", "grids")
+    report_result(result, "wrote", what)
     print(f"undo (Mixxx closed): forro-beats mixxx-undo {quote(result.log)} --db {quote(db_path)}")
     print(f"or restore the whole backup: forro-beats mixxx-restore {quote(result.backup)} --db {quote(db_path)}")
     return 0
+
+
+def finish(args, config: Config, db_path: Path, changeset, name: str, what: str) -> int:
+    """Save the preview CSV; with --apply, write the changes."""
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    path = (args.plan or app_dir() / "plans" / f"{name}-{stamp}.csv").expanduser().resolve()
+    gateway.write_preview(changeset, path)
+    print(f"preview: {path}")
+    if not args.apply:
+        print("dry run: nothing written (add --apply to write)")
+        return 0
+    if not changeset.changes:
+        print("nothing to write")
+        return 0
+    return write_changeset(args, config, db_path, changeset, path.parent, what)
+
+
+def read_library(db_path: Path, *readers):
+    """Each reader's result on one read-only connection."""
+    conn = connect_read_only(db_path)
+    try:
+        return [read(conn) for read in readers]
+    finally:
+        conn.close()
+
+
+def run_tags(args) -> int:
+    config = config_or_none()
+    if config is None:
+        return 2
+    db_path = find_db(args, config)
+    if db_path is None:
+        return 2
+    try:
+        playlists = [(tag, playlist_tags.read_playlist(path)) for path, tag in args.playlists]
+    except OSError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    tracks, = read_library(db_path, playlist_tags.read_tracks)
+    index = match.index_library((track, location) for track, location, _ in tracks)
+    changeset, stats = playlist_tags.plan(playlists, tracks, index)
+    with_id = len({t for ts in index.by_spotify.values() for t in ts})
+    print(f"library: {db_path} ({len(tracks)} tracks, {with_id} with a Spotify ID)")
+    for s in stats:
+        print(f"  {s['tag']:<10} {s['rows']:4d} in playlist: {s['id']} by Spotify ID, {s['isrc']} by ISRC, "
+              f"{len(s['missing'])} not in library")
+        if args.verbose:
+            for label in s["missing"]:
+                print(f"      not in library: {label}")
+    print(f"{len(changeset.changes)} tracks get new tags")
+    return finish(args, config, db_path, changeset, "tags", "comments")
+
+
+def run_features(args) -> int:
+    if bool(args.csvs) == bool(args.values):
+        args.parser.error("give either playlist CSVs or --values, not both")
+    config = config_or_none()
+    if config is None:
+        return 2
+    db_path = find_db(args, config)
+    if db_path is None:
+        return 2
+    by_id, by_isrc, by_path = {}, {}, None
+    try:
+        if args.values:
+            by_path, conflicts = features.read_values(args.values.expanduser())
+        else:
+            by_id, by_isrc, conflicts = features.read_features([p.expanduser() for p in args.csvs])
+    except OSError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    tracks, old = read_library(db_path, features.read_tracks, features.existing_rows)
+    index = None if by_path is not None else match.index_library((t, loc) for t, loc, *_ in tracks)
+    rows, stats = features.match(tracks, index, by_id, by_isrc, by_path)
+    changeset = features.changeset(rows, old)
+    changed = {c.key for c in changeset.changes}
+    updates = [r for r in rows if r[0] in changed]
+
+    print(f"library: {db_path} ({stats['tracks']} tracks)")
+    repeated = f" ({conflicts} repeated with other values; first kept)" if conflicts else ""
+    if by_path is not None:
+        print(f"values: {len(by_path)} paths with Energy/Valence{repeated}")
+        print(f"matched: {stats['by_path']} library tracks by path, {stats['tracks'] - stats['by_path']} unmatched; "
+              f"{len(by_path) - len(stats['matched_paths'])} value paths not in the library")
+    else:
+        matched = stats["by_id"] + stats["by_isrc"]
+        print(f"CSV: {len(by_id)} tracks with Energy/Valence{repeated}")
+        print(f"matched: {matched} library tracks ({stats['by_id']} by Spotify ID, {stats['by_isrc']} by ISRC), "
+              f"{stats['tracks'] - matched} unmatched; "
+              f"{len(by_id) - len(stats['matched_ids'])} CSV tracks not found by Spotify ID")
+    print(f"{len(updates)} of {len(rows)} rows would change {features.TABLE}"
+          + ("" if old else " (table does not exist yet)"))
+    labels = {track: f"{artist} - {title}" for track, _, artist, title in tracks}
+    for track, energy, valence in updates[:args.sample]:
+        print(f"  {track:6d} energy={energy} valence={valence}  {labels[track]}")
+    return finish(args, config, db_path, changeset, "features", f"rows to {features.TABLE}")
+
+
+def run_grid_export(args) -> int:
+    config = config_or_none()
+    if config is None:
+        return 2
+    db_path = find_db(args, config)
+    if db_path is None:
+        return 2
+    rows, = read_library(db_path, grid_transfer.read_tracks)
+    data = grid_transfer.export(rows, db_path, args.under)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    print(f"exported {len(data['grids'])} grids to {args.out}")
+    return 0
+
+
+def run_grid_import(args) -> int:
+    config = config_or_none()
+    if config is None:
+        return 2
+    db_path = find_db(args, config)
+    if db_path is None:
+        return 2
+    try:
+        grids = json.loads(args.grids.read_text(encoding="utf-8"))["grids"]
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        print(f"cannot read grids from {args.grids}: {e}", file=sys.stderr)
+        return 2
+    rows, stored = read_library(db_path, grid_transfer.read_tracks, stored_values)
+    steps = grid_transfer.plan(grids, rows)
+    print(f"library: {db_path} ({len(rows)} tracks), {len(grids)} grids in {args.grids}")
+    print_counts(action + (f": {reason}" if reason else "") for action, reason, _, _ in steps)
+    if args.verbose:
+        for action, reason, g, _ in steps:
+            if action == "skip" and reason != "already the same":
+                print(f"  skip ({reason}): {g['location']}")
+    changeset = grid_transfer.changeset(steps, stored)
+    return finish(args, config, db_path, changeset, "grid-import", "grids")
 
 
 def print_counts(keys) -> None:
@@ -392,6 +600,10 @@ def main(argv=None) -> int:
     add_restore(sub)
     add_undo(sub)
     add_triggers(sub)
+    add_tags(sub)
+    add_features(sub)
+    add_grid_export(sub)
+    add_grid_import(sub)
     add_doctor(sub)
     args = parser.parse_args(argv)
     return args.func(args)

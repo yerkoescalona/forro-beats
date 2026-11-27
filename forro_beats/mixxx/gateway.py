@@ -20,12 +20,19 @@ KNOWN_SCHEMAS = frozenset({39})
 # Every column the package reads or writes in Mixxx's own tables.
 REQUIRED_COLUMNS = {
     "library": ("id", "location", "samplerate", "duration", "bpm", "bpm_lock", "beats_version",
-                "beats_sub_version", "beats", "mixxx_deleted"),
+                "beats_sub_version", "beats", "mixxx_deleted", "comment", "artist", "title"),
     "track_locations": ("id", "location", "fs_deleted"),
     "cues": ("track_id", "position", "hotcue"),
 }
 
 SIDE_TABLE_PREFIX = "forro_"
+
+# Side tables apply() creates, inside its transaction, when a change needs one that is missing. The
+# definition is the patched Mixxx 2.6 build's own, so either may create it first.
+SIDE_TABLES = {
+    "forro_track_features": "CREATE TABLE IF NOT EXISTS forro_track_features (track_id INTEGER PRIMARY KEY, "
+                            "energy INTEGER, valence INTEGER, stem INTEGER)",
+}
 
 
 class GuardError(RuntimeError):
@@ -193,6 +200,17 @@ def _validate(conn: sqlite3.Connection, changes: list[Change]) -> None:
             raise GuardError([f"{c.table}.{c.column}: a change cannot rewrite its own key"])
 
 
+def _create_side_tables(conn: sqlite3.Connection, changes: list[Change]) -> list[str]:
+    """Create the missing SIDE_TABLES the changes name; returns their names."""
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    created = []
+    for name in dict.fromkeys(c.table for c in changes):
+        if name in SIDE_TABLES and name not in tables:
+            conn.execute(SIDE_TABLES[name])
+            created.append(name)
+    return created
+
+
 def _units(changes: list[Change]) -> list[list[Change]]:
     """Changes grouped by row (table, key_column, key), in order of first appearance."""
     units: dict[tuple, list[Change]] = {}
@@ -257,13 +275,15 @@ def _run(db_path, changeset: Changeset, operation: str, backup_dir, log_dir, all
         except sqlite3.OperationalError as e:
             raise GuardError([f"cannot lock {db_path} for writing: {e}"]) from e
         try:
+            created = _create_side_tables(conn, changeset.changes)
             _validate(conn, changeset.changes)
             events_before = events.max_event_id(conn)
             header = {"kind": "header", "operation": operation, "db": str(db_path.resolve()),
                       "schema_version": schema_version(conn), "hostname": socket.gethostname(),
                       "platform": platform.platform(), "package_version": __version__,
                       "time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                      "description": changeset.description, "backup": str(saved)}
+                      "description": changeset.description, "backup": str(saved),
+                      "created_tables": created}
             written, skipped = _write(conn, changeset.changes)
             if events_before is not None:
                 # Our own writes fired the triggers; the event log is for everyone else's changes.

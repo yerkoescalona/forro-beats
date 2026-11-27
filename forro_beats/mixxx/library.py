@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from forro_beats.mixxx.proto import BEAT_GRID, BEAT_MAP, decode
+from forro_beats.mixxx.proto import BEAT_GRID, decode
 
 
 @dataclass
@@ -182,16 +182,6 @@ def read_tracks(db: sqlite3.Connection) -> dict[Path, TrackRow]:
         "WHERE l.mixxx_deleted = 0 AND tl.fs_deleted = 0")
     return {Path(r[1]): TrackRow(r[0], Path(r[1]), r[2], r[3], r[4], bool(r[5]), r[6], r[7], r[8] or b"")
             for r in rows}
-
-
-def write_beats(db: sqlite3.Connection, track_id: int, bpm: float, version: str, sub_version: str,
-                blob: bytes, lock: bool | None) -> None:
-    assert version in (BEAT_GRID, BEAT_MAP)
-    db.execute("UPDATE library SET bpm = ?, beats_version = ?, beats_sub_version = ?, beats = ? WHERE id = ?",
-               (bpm, version, sub_version, blob, track_id))
-    if lock is not None:
-        db.execute("UPDATE library SET bpm_lock = ? WHERE id = ?", (int(lock), track_id))
-
 
 
 def read_hotcues(db: sqlite3.Connection) -> dict[int, list[float]]:
