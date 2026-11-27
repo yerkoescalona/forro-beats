@@ -11,10 +11,12 @@ from pathlib import Path
 
 from forro_beats import __version__, doctor
 from forro_beats.beatfile import write_beats
+from forro_beats.catalog import importers
+from forro_beats.catalog.store import Catalog, CatalogError, default_path
 from forro_beats.config import Config, ConfigError, load_config
 from forro_beats.inference import (BeatsDir, DecodeError, InferenceUnavailable, LibsndfileTooOld, Tracker,
                                    app_dir)
-from forro_beats.mixxx import events, features, gateway, grid_transfer, match, playlist_tags
+from forro_beats.mixxx import events, features, gateway, grid_transfer, match, playlist_tags, sync
 from forro_beats.mixxx.gateway import GuardError, check_writable
 from forro_beats.mixxx.library import (MixxxCheckError, connect_read_only, db_candidates, read_tracks,
                                        reanalyze_enabled, resolve_target, restore)
@@ -153,6 +155,104 @@ def add_grid_import(sub):
     p.add_argument("-v", "--verbose", action="store_true", help="list skipped tracks")
     add_write_options(p)
     p.set_defaults(func=run_grid_import)
+
+
+def add_catalog(p):
+    p.add_argument("--catalog", type=Path, metavar="PATH",
+                   help="the catalog file (default: the config's catalog, else catalog.sqlite in "
+                        "%%LOCALAPPDATA%%\\forro on Windows, ~/.local/share/forro elsewhere)")
+
+
+def add_catalog_import_exportify(sub):
+    p = sub.add_parser("catalog-import-exportify", help="record playlist membership from Exportify CSVs in "
+                                                        "the catalog",
+                       description="One playlist fact (#tag, label) per track, keyed by its Spotify ID, else "
+                                   "ISRC. A CSV is the whole playlist: tracks no longer in it lose its tag in "
+                                   "the catalog (sync never removes tags from Mixxx).")
+    p.add_argument("playlists", nargs="+", type=playlist_arg, metavar="CSV=TAG")
+    add_catalog(p)
+    p.set_defaults(func=run_catalog_import_exportify)
+
+
+def add_catalog_import_values(sub):
+    p = sub.add_parser("catalog-import-values", help="record Energy/Valence from a CSV with columns path, "
+                                                     "energy, valence in the catalog",
+                       description="The track is found by the file's SPOTIFY_URI or ISRC tag, else by a "
+                                   "digest of its audio. Values are integers 0-100, the scale mixxx-features "
+                                   "writes.")
+    p.add_argument("csv", type=Path, metavar="CSV")
+    p.add_argument("--source", default="essentia-calibrated", help="source name (default: essentia-calibrated)")
+    p.add_argument("--source-version", help="version of the source, e.g. a model or calibration name")
+    add_catalog(p)
+    p.set_defaults(func=run_catalog_import_values)
+
+
+def add_catalog_import_mixxx_grids(sub):
+    p = sub.add_parser("catalog-import-mixxx-grids", help="record the forro-beats grids of a Mixxx library "
+                                                          "in the catalog (reads the library only)")
+    add_library(p)
+    add_catalog(p)
+    p.set_defaults(func=run_catalog_import_mixxx_grids)
+
+
+def add_catalog_import_themes(sub):
+    p = sub.add_parser("catalog-import-themes", help="record forro-themes guesses (theme, theme_secondary) "
+                                                     "in the catalog")
+    p.add_argument("paths", nargs="+", type=Path, metavar="DIR_OR_CSV",
+                   help="a forro-themes *_themes.csv, or a folder of them")
+    add_catalog(p)
+    p.set_defaults(func=run_catalog_import_themes)
+
+
+def add_catalog_import_rhythms(sub):
+    p = sub.add_parser("catalog-import-rhythms", help="record by-ear rhythm labels (columns track_id, rhythm, "
+                                                      "date, path) in the catalog")
+    p.add_argument("csv", type=Path, metavar="CSV")
+    add_catalog(p)
+    p.set_defaults(func=run_catalog_import_rhythms)
+
+
+def add_catalog_import_facts(sub):
+    p = sub.add_parser("catalog-import-facts", help="import facts CSVs (the interchange format) into the "
+                                                    "catalog",
+                       description="Nothing is imported when any row is invalid; the problems are listed "
+                                   "with their line numbers.")
+    p.add_argument("csvs", nargs="+", type=Path, metavar="CSV")
+    add_catalog(p)
+    p.set_defaults(func=run_catalog_import_facts)
+
+
+def add_catalog_export_facts(sub):
+    p = sub.add_parser("catalog-export-facts", help="write the catalog's facts as a facts CSV")
+    p.add_argument("out", type=Path, metavar="OUT.csv")
+    p.add_argument("--field", nargs="+", metavar="FIELD", help="only these fields")
+    add_catalog(p)
+    p.set_defaults(func=run_catalog_export_facts)
+
+
+def add_catalog_status(sub):
+    p = sub.add_parser("catalog-status", help="what the catalog holds: tracks, keys and facts per field, "
+                                              "kind and source")
+    add_catalog(p)
+    p.set_defaults(func=run_catalog_status)
+
+
+def add_sync(sub):
+    p = sub.add_parser("sync", help="bring a Mixxx library to the catalog's values",
+                       description="Library files are matched to catalog tracks by their SPOTIFY_URI and ISRC "
+                                   "tags, else by a digest of their audio. Default fields: energy and valence "
+                                   "(forro_track_features), playlist (#tags added to the Comment), grid "
+                                   "(forro-beats grids, converted when the sample rate or decoder offset "
+                                   "differs) and rating (only where the track has none). --fields rhythm puts "
+                                   "the rhythm into Genre, with a trailing ? for a guess. Dry run by default.")
+    add_catalog(p)
+    p.add_argument("--fields", nargs="+", metavar="FIELD",
+                   help=f"fields to sync (default: the config's [sync] fields, else "
+                        f"{' '.join(sync.DEFAULT_FIELDS)}); one of {', '.join(sync.MAPPED_FIELDS)}")
+    p.add_argument("--include-locked", action="store_true",
+                   help="also replace grids that are BPM-locked here and were not written by forro-beats")
+    add_write_options(p)
+    p.set_defaults(func=run_sync, parser=p)
 
 
 def playlist_arg(value: str) -> tuple[Path, str]:
@@ -462,6 +562,187 @@ def run_grid_import(args) -> int:
     return finish(args, config, db_path, changeset, "grid-import", "grids")
 
 
+def open_catalog(args, config: Config, create: bool = False) -> Catalog | None:
+    path = (args.catalog or default_path(config.catalog)).expanduser()
+    try:
+        return Catalog.open(path, create=create)
+    except CatalogError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return None
+
+
+def print_outcomes(stats: dict) -> str:
+    return ", ".join(f"{stats.get(k, 0)} {k}" for k in ("added", "updated", "same"))
+
+
+def run_catalog_import_exportify(args) -> int:
+    config = config_or_none()
+    if config is None or (catalog := open_catalog(args, config, create=True)) is None:
+        return 2
+    with catalog:
+        try:
+            results = importers.import_exportify(catalog, args.playlists)
+        except OSError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+    for s in results:
+        print(f"  {s['tag']:<10} {s['rows']:4d} rows, {s['keys']} tracks: {print_outcomes(s)}, "
+              f"{s['removed']} removed, {s['no id']} rows without Spotify ID or ISRC")
+    print(f"catalog: {catalog.path}")
+    return 0
+
+
+def run_catalog_import_values(args) -> int:
+    config = config_or_none()
+    if config is None or (catalog := open_catalog(args, config, create=True)) is None:
+        return 2
+    with catalog:
+        try:
+            s = importers.import_values(catalog, args.csv.expanduser(), args.source, args.source_version)
+        except OSError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+    print(f"{s['rows']} rows, {s['keys']} tracks; facts: {print_outcomes(s)}; skipped: {s['no values']} without "
+          f"values, {s['file not found']} files not found")
+    print(f"catalog: {catalog.path}")
+    return 0
+
+
+def run_catalog_import_mixxx_grids(args) -> int:
+    config = config_or_none()
+    if config is None:
+        return 2
+    db_path = find_db(args, config)
+    if db_path is None or (catalog := open_catalog(args, config, create=True)) is None:
+        return 2
+    with catalog:
+        s = importers.import_mixxx_grids(catalog, db_path)
+    print(f"library: {db_path} ({s['tracks']} tracks)")
+    print(f"{s['keys']} grids: {print_outcomes(s)}; skipped: {s['not forro-beats']} not written by forro-beats, "
+          f"{s['file not found']} files not found, {s['not reproducible']} blobs not reproducible; "
+          f"{s['conflicts']} tracks with several files and different grids (last kept)")
+    print(f"catalog: {catalog.path}")
+    return 0
+
+
+def run_catalog_import_themes(args) -> int:
+    config = config_or_none()
+    if config is None or (catalog := open_catalog(args, config, create=True)) is None:
+        return 2
+    with catalog:
+        try:
+            s = importers.import_themes(catalog, [p.expanduser() for p in args.paths])
+        except OSError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+    print(f"{s['files']} files, {s['rows']} rows, {s['keys']} tracks; facts: {print_outcomes(s)}; skipped: "
+          f"{s['no theme']} without a theme, {s['no id']} without Spotify ID or ISRC")
+    print(f"catalog: {catalog.path}")
+    return 0
+
+
+def run_catalog_import_rhythms(args) -> int:
+    config = config_or_none()
+    if config is None or (catalog := open_catalog(args, config, create=True)) is None:
+        return 2
+    with catalog:
+        try:
+            s = importers.import_rhythms(catalog, args.csv.expanduser())
+        except OSError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+    by_type = ", ".join(f"{n} by {t}" for t, n in s["keys by type"].items()) or "none"
+    print(f"{s['rows']} rows, {s['keys']} tracks ({by_type}); facts: {print_outcomes(s)}; skipped: "
+          f"{s['file not found']} files not found, {s['no rhythm']} without rhythm or path")
+    print(f"catalog: {catalog.path}")
+    return 0
+
+
+def run_catalog_import_facts(args) -> int:
+    config = config_or_none()
+    if config is None or (catalog := open_catalog(args, config, create=True)) is None:
+        return 2
+    with catalog:
+        try:
+            s, errors = importers.import_facts(catalog, [p.expanduser() for p in args.csvs])
+        except OSError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+    if errors:
+        for e in errors:
+            print(f"error: {e}", file=sys.stderr)
+        print(f"nothing imported: {len(errors)} invalid rows", file=sys.stderr)
+        return 2
+    print(f"{s['rows']} facts: {print_outcomes(s)}")
+    print(f"catalog: {catalog.path}")
+    return 0
+
+
+def run_catalog_export_facts(args) -> int:
+    config = config_or_none()
+    if config is None or (catalog := open_catalog(args, config)) is None:
+        return 2
+    with catalog:
+        s = importers.export_facts(catalog, args.out.expanduser(), args.field)
+    print(f"wrote {s['written']} facts to {args.out}"
+          + (f"; {s['left out']} facts known only by audio digest left out" if s["left out"] else ""))
+    return 0
+
+
+def run_catalog_status(args) -> int:
+    config = config_or_none()
+    if config is None or (catalog := open_catalog(args, config)) is None:
+        return 2
+    with catalog:
+        s = catalog.status()
+    meta = s["meta"]
+    print(f"catalog: {s['path']}")
+    print(f"format version {meta.get('format_version')}, created {meta.get('created')}, "
+          f"last update {meta.get('updated')} on {meta.get('host')}")
+    by_type = ", ".join(f"{n} {t}" for t, n in sorted(s["keys_by_type"].items())) or "none"
+    print(f"{s['tracks']} tracks, {s['keys']} keys ({by_type}), {s['keys_with_facts']} with facts")
+    print(f"  {'field':<16} {'kind':<9} {'source':<28} {'facts':>6} {'tracks':>6}")
+    for name, kind, source, n, keys in s["facts"]:
+        print(f"  {name:<16} {kind:<9} {source:<28} {n:6d} {keys:6d}")
+    return 0
+
+
+def run_sync(args) -> int:
+    config = config_or_none()
+    if config is None:
+        return 2
+    try:
+        names = sync.check_fields(args.fields or config.sync_fields or sync.DEFAULT_FIELDS)
+    except ValueError as e:
+        args.parser.error(str(e))
+    db_path = find_db(args, config)
+    if db_path is None or (catalog := open_catalog(args, config)) is None:
+        return 2
+    options = sync.Options(fields=tuple(names), include_locked=args.include_locked)
+    conn = connect_read_only(db_path)
+    try:
+        with catalog:
+            changeset, report = sync.sync_plan(conn, catalog, options)
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    finally:
+        conn.close()
+    k = report.by_key
+    print(f"library: {db_path} ({report.tracks} tracks: {k['spotify']} by Spotify ID, {k['isrc']} by ISRC, "
+          f"{k['audio']} by audio digest, {k['unreadable']} unreadable)")
+    print(f"catalog: {catalog.path}")
+    print(f"fields: {', '.join(names)}; {report.with_facts} tracks have catalog values")
+    for name, counts in report.fields.items():
+        rest = ", ".join(f"{n} {reason}" for reason, n in counts.items() if reason not in ("with value", "changed"))
+        print(f"  {name:<9} {counts['with value']:5d} with a value, {counts['changed']:5d} to change"
+              + (f"; {rest}" if rest else ""))
+    rows = {(c.table, c.key) for c in changeset.changes}
+    print(f"{len(changeset.changes)} changes in {len(rows)} rows")
+    changeset.description = f"forro sync: {', '.join(names)}"
+    return finish(args, config, db_path, changeset, "sync", "tracks")
+
+
 def print_counts(keys) -> None:
     counts: dict[str, int] = {}
     for key in keys:
@@ -604,6 +885,15 @@ def main(argv=None) -> int:
     add_features(sub)
     add_grid_export(sub)
     add_grid_import(sub)
+    add_catalog_import_exportify(sub)
+    add_catalog_import_values(sub)
+    add_catalog_import_mixxx_grids(sub)
+    add_catalog_import_themes(sub)
+    add_catalog_import_rhythms(sub)
+    add_catalog_import_facts(sub)
+    add_catalog_export_facts(sub)
+    add_catalog_status(sub)
+    add_sync(sub)
     add_doctor(sub)
     args = parser.parse_args(argv)
     return args.func(args)

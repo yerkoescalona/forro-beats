@@ -21,6 +21,8 @@ class Config:
     mixxx_binaries: tuple[Path, ...] = ()  # extra Mixxx executables for the doctor to report
     music_roots: tuple[Path, ...] = ()
     backup_dir: Path | None = None
+    catalog: Path | None = None
+    sync_fields: tuple[str, ...] | None = None  # [sync] fields; None: sync's defaults
 
 
 def config_path() -> Path:
@@ -63,6 +65,13 @@ def load_config(path: Path | None = None) -> Config:
         backup_dir = data.get("backup_dir")
         if backup_dir is not None and not isinstance(backup_dir, str):
             raise ConfigError("backup_dir must be a path")
+        catalog = data.get("catalog")
+        if catalog is not None and not isinstance(catalog, str):
+            raise ConfigError("catalog must be a path")
+        sync = data.get("sync", {})
+        if not isinstance(sync, dict):
+            raise ConfigError("[sync] must be a table")
+        sync_fields = sync.get("fields")
         return Config(
             path=path,
             default_target=default,
@@ -72,6 +81,8 @@ def load_config(path: Path | None = None) -> Config:
             mixxx_binaries=tuple(Path(p).expanduser() for p in _strings(mixxx.get("binaries", []), "mixxx.binaries")),
             music_roots=tuple(Path(p).expanduser() for p in _strings(data.get("music_roots", []), "music_roots")),
             backup_dir=Path(backup_dir).expanduser() if backup_dir else None,
+            catalog=Path(catalog).expanduser() if catalog else None,
+            sync_fields=None if sync_fields is None else tuple(_strings(sync_fields, "sync.fields")),
         )
     except ConfigError as e:
         raise ConfigError(f"{path}: {e}") from None
