@@ -1,0 +1,34 @@
+# forro-beats
+
+Tools that analyse forró recordings and write the results into DJ software.
+
+Mixxx's own beat analysis often follows the triangle or the loud syncopated zabumba hit, which gives
+grids at double tempo or off the beat. forro-beats runs [Beat This!](https://github.com/CPJKU/beat_this)
+with forró-specific grid rules instead. In a 10-track pilot it put the beats on the right steps of the
+bar on all 10 tracks; Mixxx 2.5 managed none.
+
+## What it does
+
+| | Command | Extra |
+|---|---|---|
+| Beat grids for a Mixxx library | `forro-beats mixxx`, or `forro analyze --with beats` + `forro sync` | `[beats]` |
+| Stems that Mixxx 2.6 can play (`Song.stem.mp4` next to `Song.ogg`) | `forro analyze --with stems` | `[stems]` |
+| A catalog of facts per track (grids, playlists, energy, ratings, …) keyed by Spotify ID | `forro catalog-*` | core |
+| Safe writes into Mixxx: refuses while Mixxx is open, backs up, previews, undoes | every command that writes | core |
+| A check of the machine and its Mixxx libraries | `forro doctor` | core |
+
+## Quick start
+
+```bash
+pip install "forro-beats[beats] @ git+https://github.com/yerkoescalona/forro-beats"
+forro doctor
+forro-beats mixxx            # dry run: shows what would change
+forro-beats mixxx --apply    # writes, with Mixxx closed
+```
+
+Start with [Install](install.md), then [Beat grids for Mixxx](grids.md).
+
+## Status
+
+Version 0.1.0, MIT licence. Tested on Debian 13 with Mixxx 2.5 and 2.6; the Windows path is used
+for one library. Expect changes.

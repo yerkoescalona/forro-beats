@@ -1,0 +1,49 @@
+site_name: forro-beats
+site_description: Analysing forró for DJ software
+site_url: https://yerkoescalona.github.io/forro-beats/
+repo_url: https://github.com/yerkoescalona/forro-beats
+repo_name: yerkoescalona/forro-beats
+edit_uri: edit/main/docs/
+
+theme:
+  name: material
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: deep orange
+      accent: amber
+      toggle:
+        icon: material/weather-night
+        name: Dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: deep orange
+      accent: amber
+      toggle:
+        icon: material/weather-sunny
+        name: Light mode
+  features:
+    - content.code.copy
+    - navigation.sections
+
+nav:
+  - Home: index.md
+  - Install: install.md
+  - Check the setup: doctor.md
+  - Configuration: config.md
+  - Beat grids for Mixxx: grids.md
+  - Logging Mixxx's changes: triggers.md
+  - Catalog and facts: catalog.md
+  - Analyzers: analyzers.md
+  - Sync and other machines: sync.md
+  - Other commands: commands.md
+  - Licence: licence.md
+
+markdown_extensions:
+  - admonition
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.superfences
+  - pymdownx.highlight
+  - pymdownx.inlinehilite
