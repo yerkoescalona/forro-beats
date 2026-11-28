@@ -1,4 +1,5 @@
 import hashlib
+import json
 import sqlite3
 
 import pytest
@@ -6,7 +7,9 @@ from conftest import add_track, make_db, ogg_tagged
 
 from forro_beats import cli
 from forro_beats.catalog import grids
-from forro_beats.catalog.store import Catalog
+from forro_beats.catalog.store import Catalog, Fact
+from forro_beats.mixxx import sync
+from forro_beats.mixxx.library import TrackRow
 from forro_beats.mixxx.proto import BEAT_GRID, BEAT_MAP, encode_beat_grid, encode_beat_map
 from forro_beats.mixxx.writer import GRID_COLUMNS
 
@@ -182,3 +185,45 @@ def test_other_machine_with_other_sample_rate_gets_converted_grid(tmp_path, caps
     got = columns(db_path, ids["a.ogg"], GRID_COLUMNS)
     assert got["beats"] == encode_beat_map([48000, 96000])
     assert got["beats_sub_version"] == ours(got["beats"])
+
+
+def test_quintile_cuts_and_stars_as_forro_dj():
+    assert sync.quintile_cuts([]) == [0, 0, 0, 0]
+    assert sync.quintile_cuts([7]) == [7, 7, 7, 7]
+    assert sync.quintile_cuts([10, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) == [2, 4, 6, 8]
+    assert [sync.stars_for(n, [2, 4, 6, 8]) for n in range(1, 11)] == [1, 1, 2, 2, 3, 3, 4, 4, 5, 5]
+
+
+def test_ratings_from_plays_reproduce_forro_dj_plan(tmp_path):
+    # forro-dj's TestPlanejarAvaliacoes: tracks 1-10 with 1-10 plays get 2 per star; track 100 has no
+    # plays; track 102 has 10 plays and rating 2, so it counts for the quintiles but keeps its rating.
+    plays = {i: i for i in range(1, 11)} | {102: 10}
+    ids = [*range(1, 11), 100, 102]
+    tracks = [TrackRow(i, tmp_path / f"{i}.ogg", 44100, 200.0, 0.0, False, "", "", b"") for i in ids]
+    stored = {i: {"comment": "", "rating": 2 if i == 102 else 0} for i in ids}
+    library = sync.Library(tracks, stored, {})
+    keys = {i: [f"spotify:{i}"] for i in ids}
+    facts = {f"spotify:{i}": [Fact(f"spotify:{i}", "plays", n, "measured", "spotify-streaming-history", None, T)]
+             for i, n in plays.items()}
+    changeset, report = sync.plan(library, keys, facts, sync.Options(fields=("rating",)))
+    got = {c.key: c.new for c in changeset.changes if c.column == "rating"}
+    assert got == {1: 1, 2: 1, 3: 2, 4: 2, 5: 3, 6: 3, 7: 4, 8: 4, 9: 5, 10: 5}
+    assert report.rating_cuts == (2, 4, 6, 8) and report.with_plays == 11
+    assert report.fields["rating"] == {"with value": 11, "changed": 10, "from plays": 11, "rated in Mixxx": 1}
+
+
+def test_rating_fact_wins_over_plays(setup, tmp_path, capsys):
+    history = tmp_path / "history"
+    history.mkdir()
+    entries = [(A, 3), (B, 5), (C, 1)]
+    (history / "Streaming_History_Audio_2025.json").write_text(json.dumps(
+        [{"ms_played": 60000, "spotify_track_uri": f"spotify:track:{s}", "master_metadata_track_name": "t",
+          "master_metadata_album_artist_name": "a"} for s, n in entries for _ in range(n)]), encoding="utf-8")
+    assert cli.main(["catalog-import-plays", str(history), "--catalog", str(setup["catalog"])]) == 0
+    assert run(setup, "--fields", "rating", "--apply") == 0
+    out = capsys.readouterr().out
+    assert "rating        3 with a value,     3 to change; 2 from plays" in out
+    assert "by quintiles over 3 tracks with plays: 1*: 1-1, 4*: 2-3, 5*: more than 3" in out
+    # Cut-offs 1, 1, 1, 3: B (5 plays) gets 5 stars, C (1 play) 1 star; A keeps its rating fact (4).
+    got = {n: columns(setup["db"], setup["ids"][n], ["rating"])["rating"] for n in ("a.ogg", "b.ogg", "c.ogg")}
+    assert got == {"a.ogg": 4, "b.ogg": 5, "c.ogg": 1}

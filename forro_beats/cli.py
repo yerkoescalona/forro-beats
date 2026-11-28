@@ -212,6 +212,20 @@ def add_catalog_import_rhythms(sub):
     p.set_defaults(func=run_catalog_import_rhythms)
 
 
+def add_catalog_import_plays(sub):
+    p = sub.add_parser("catalog-import-plays", help="record Spotify play counts from an Extended Streaming "
+                                                    "History in the catalog",
+                       description="One plays fact (measured) per Spotify track id: plays of at least 30 s in "
+                                   "the Streaming_History_Audio_*.json files. The history is the whole "
+                                   "snapshot: it replaces the counts of the previous import. Only counts, "
+                                   "artist and title are stored. sync derives 1-5 stars from them for tracks "
+                                   "without a rating.")
+    p.add_argument("paths", nargs="+", type=Path, metavar="DIR_OR_JSON",
+                   help="the streaming history folder, or Streaming_History_Audio_*.json files")
+    add_catalog(p)
+    p.set_defaults(func=run_catalog_import_plays)
+
+
 def add_catalog_import_facts(sub):
     p = sub.add_parser("catalog-import-facts", help="import facts CSVs (the interchange format) into the "
                                                     "catalog",
@@ -243,7 +257,9 @@ def add_sync(sub):
                                    "tags, else by a digest of their audio. Default fields: energy and valence "
                                    "(forro_track_features), playlist (#tags added to the Comment), grid "
                                    "(forro-beats grids, converted when the sample rate or decoder offset "
-                                   "differs) and rating (only where the track has none). --fields rhythm puts "
+                                   "differs) and rating (only where the track has none; a rating fact, else 1-5 "
+                                   "stars from Spotify plays by quintiles over the library's tracks with "
+                                   "plays). --fields rhythm puts "
                                    "the rhythm into Genre, with a trailing ? for a guess. Dry run by default.")
     add_catalog(p)
     p.add_argument("--fields", nargs="+", metavar="FIELD",
@@ -658,6 +674,31 @@ def run_catalog_import_rhythms(args) -> int:
     return 0
 
 
+def run_catalog_import_plays(args) -> int:
+    paths = [p.expanduser() for p in args.paths]
+    if missing := [p for p in paths if not p.exists()]:
+        print("error: not found: " + ", ".join(map(str, missing)), file=sys.stderr)
+        return 2
+    if not importers.history_files(paths):
+        print("error: no Streaming_History_Audio_*.json in " + ", ".join(map(str, paths)), file=sys.stderr)
+        return 2
+    config = config_or_none()
+    if config is None or (catalog := open_catalog(args, config, create=True)) is None:
+        return 2
+    with catalog:
+        try:
+            s = importers.import_plays(catalog, paths)
+        except (OSError, ValueError) as e:
+            catalog.conn.rollback()
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+    print(f"{s['files']} files, {s['entries']} entries, {s['plays']} plays of at least "
+          f"{importers.MIN_MS_PLAYED // 1000} s, {s['keys']} tracks; facts: {print_outcomes(s)}, "
+          f"{s['removed']} removed; skipped: {s['short']} shorter plays, {s['no track id']} without track id")
+    print(f"catalog: {catalog.path}")
+    return 0
+
+
 def run_catalog_import_facts(args) -> int:
     config = config_or_none()
     if config is None or (catalog := open_catalog(args, config, create=True)) is None:
@@ -737,6 +778,12 @@ def run_sync(args) -> int:
         rest = ", ".join(f"{n} {reason}" for reason, n in counts.items() if reason not in ("with value", "changed"))
         print(f"  {name:<9} {counts['with value']:5d} with a value, {counts['changed']:5d} to change"
               + (f"; {rest}" if rest else ""))
+    if report.rating_cuts is not None:
+        bounds = [0, *report.rating_cuts]
+        ranges = ", ".join(f"{s + 1}*: {bounds[s] + 1}-{bounds[s + 1]}" for s in range(4)
+                           if bounds[s + 1] > bounds[s])
+        print(f"  stars from plays, by quintiles over {report.with_plays} tracks with plays: {ranges}"
+              + (", " if ranges else "") + f"5*: more than {bounds[4]}")
     rows = {(c.table, c.key) for c in changeset.changes}
     print(f"{len(changeset.changes)} changes in {len(rows)} rows")
     changeset.description = f"forro sync: {', '.join(names)}"
@@ -890,6 +937,7 @@ def main(argv=None) -> int:
     add_catalog_import_mixxx_grids(sub)
     add_catalog_import_themes(sub)
     add_catalog_import_rhythms(sub)
+    add_catalog_import_plays(sub)
     add_catalog_import_facts(sub)
     add_catalog_export_facts(sub)
     add_catalog_status(sub)

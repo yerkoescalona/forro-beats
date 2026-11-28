@@ -1,7 +1,8 @@
-"""Fill the catalog from playlist exports, measured values, Mixxx grids, theme guesses, by-ear labels
-and facts CSVs. Each returns counts for the command to print."""
+"""Fill the catalog from playlist exports, measured values, Mixxx grids, theme guesses, by-ear labels,
+Spotify play counts and facts CSVs. Each returns counts for the command to print."""
 
 import csv
+import json
 import sqlite3
 from collections.abc import Iterable
 from datetime import datetime, timezone
@@ -14,6 +15,7 @@ from forro_beats.catalog.fields import FactError
 from forro_beats.catalog.store import Catalog, key_type, now, track_key
 from forro_beats.mixxx.offsets import decoder_lag
 from forro_beats.tags import file_ids
+from forro_beats.tags import spotify_id as parse_spotify_id
 
 VISIBLE = ("FROM library l JOIN track_locations tl ON l.location = tl.id "
            "WHERE l.mixxx_deleted = 0 AND tl.fs_deleted = 0")
@@ -218,6 +220,57 @@ def import_rhythms(catalog: Catalog, path: Path, source: str = "by-ear") -> dict
     catalog.commit()
     stats["keys"] = len(keys)
     stats["keys by type"] = {t: sum(key_type(k) == t for k in keys) for t in sorted({key_type(k) for k in keys})}
+    return stats
+
+
+MIN_MS_PLAYED = 30000  # shorter plays are mostly skips
+PLAYS_SOURCE = "spotify-streaming-history"
+
+
+def history_files(paths: Iterable[Path]) -> list[Path]:
+    """The Streaming_History_Audio_*.json files of each directory, and each file given."""
+    out = []
+    for p in paths:
+        p = Path(p)
+        out += sorted(p.glob("Streaming_History_Audio_*.json")) if p.is_dir() else [p]
+    return out
+
+
+def import_plays(catalog: Catalog, paths: Iterable[Path], source: str = PLAYS_SOURCE) -> dict:
+    """plays (measured) per Spotify track id from a Spotify Extended Streaming History: entries of at
+    least MIN_MS_PLAYED ms with a spotify_track_uri. The history is the whole snapshot: the source's
+    plays facts of tracks no longer in it are removed. Only counts, artist and title are kept."""
+    stamp = now()
+    files = history_files(paths)
+    stats = {"files": len(files), "entries": 0, "plays": 0, "short": 0, "no track id": 0}
+    counts: dict[str, int] = {}
+    names: dict[str, tuple[str | None, str | None]] = {}
+    for path in files:
+        with open(path, encoding="utf-8") as f:
+            entries = json.load(f)
+        if not isinstance(entries, list):
+            raise ValueError(f"{path}: not a streaming history (expected a JSON list)")
+        for e in entries:
+            stats["entries"] += 1
+            spotify = parse_spotify_id(e.get("spotify_track_uri"))
+            if spotify is None:
+                stats["no track id"] += 1
+                continue
+            if (e.get("ms_played") or 0) < MIN_MS_PLAYED:
+                stats["short"] += 1
+                continue
+            stats["plays"] += 1
+            counts[spotify] = counts.get(spotify, 0) + 1
+            names[spotify] = (e.get("master_metadata_album_artist_name"), e.get("master_metadata_track_name"))
+    keys = set()
+    for spotify, n in counts.items():
+        key = track_key(spotify)
+        keys.add(key)
+        catalog.add_track(key, spotify, None, *names[spotify])
+        _count(stats, catalog.add_fact(key, "plays", n, "measured", source, created_at=stamp))
+    stats["keys"] = len(keys)
+    stats["removed"] = catalog.remove_facts("plays", source, keep=keys)
+    catalog.commit()
     return stats
 
 

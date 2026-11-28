@@ -272,6 +272,7 @@ forro catalog-import-values essentia_values.csv --source essentia-calibrated
 forro catalog-import-mixxx-grids --db ~/.mixxx/mixxxdb.sqlite
 forro catalog-import-themes ../forro-themes/out
 forro catalog-import-rhythms annotations/rhythms.csv
+forro catalog-import-plays "Spotify Extended Streaming History"
 forro catalog-import-facts from-forro-dj.csv
 forro catalog-export-facts all.csv --field energy valence
 forro catalog-status
@@ -284,6 +285,7 @@ forro catalog-status
 | `catalog-import-mixxx-grids` | `grid`: the forro-beats grids stored in a library (read only) | measured, `mixxx-grid` |
 | `catalog-import-themes DIR_OR_CSV...` | `theme`, `theme_secondary` from forro-themes `*_themes.csv` | guess, `forro-themes` |
 | `catalog-import-rhythms CSV` | `rhythm` from columns `track_id, rhythm, date, path` | label, `by-ear` |
+| `catalog-import-plays DIR_OR_JSON...` | `plays` per Spotify track id: the plays of at least 30 s in the `Streaming_History_Audio_*.json` files of a Spotify Extended Streaming History (request it in Spotify's privacy settings). The history is the whole snapshot, so importing a newer one replaces the counts. Only counts, artist and title are stored: no times, devices or IP addresses | measured, `spotify-streaming-history` |
 | `catalog-import-facts CSV...` | any field, from the facts CSV below | as in the file |
 
 ### The facts CSV
@@ -341,21 +343,39 @@ one transaction, change log for `mixxx-undo`):
   `--include-locked`), and a forro-beats grid edited in Mixxx since it was written is never replaced.
   When this library's file has another sample rate or decoder offset than the one the grid was measured
   on, the beats are moved through seconds; otherwise the stored blob is written byte for byte.
-- `rating`: only where the track has no rating.
+- `rating`: only where the track has no rating (0 stars) in Mixxx. The value is the track's rating
+  fact when it has one (of any kind). Otherwise it comes from its `plays`: the library's tracks with at
+  least one play are sorted by play count, the counts at positions n/5, 2n/5, 3n/5 and 4n/5 (rounded
+  down) are the cut-offs, and a track gets 1 star plus one per cut-off its count exceeds, so each star
+  holds about a fifth of the played tracks. The population includes tracks that already have a rating.
+  The preview prints the play-count range of each star. Plays are matched by Spotify ID only: a file
+  without a `SPOTIFY_URI` tag, or tagged with another Spotify ID of the same song (another album),
+  gets no stars from plays.
 - `rhythm` (only with `--fields`): the Genre, with a trailing `?` when the winning fact is a guess.
 
-`theme`, `theme_secondary` and `plays` are kept in the catalog but not written to Mixxx. `--fields`
+`theme` and `theme_secondary` are kept in the catalog but not written to Mixxx; `plays` only through
+`rating`. `--fields`
 replaces the default list (`[sync] fields` in the config file, else energy, valence, playlist, grid and
 rating).
 
-### Two machines
+### First run on another machine
 
-Build and update the catalog where the analysis runs, then copy one file:
+Build and update the catalog where the analysis runs (run the importers, or let other tools write
+facts CSVs and import them, then `forro catalog-status` to check). Then, on the machine with the Mixxx
+library:
 
-1. On the compute machine: run the importers (or let other tools write facts CSVs and import them),
-   then `forro catalog-status` to check.
-2. Copy `catalog.sqlite` to the other machine (a USB stick will do; it holds no paths).
-3. There, with Mixxx closed: `forro sync --catalog D:\catalog.sqlite --target main`, look at the
-   preview, then add `--apply`.
+1. Install the core package, without `[inference]`: sync needs no PyTorch.
+   `uv tool install --python 3.13 C:\path\to\forro_beats-0.1.0.dev0-py3-none-any.whl`
+2. `forro doctor`: it should find Mixxx and the library, and say whether it may write to it.
+3. Copy `catalog.sqlite` over (a USB stick will do; it holds no paths). On Windows its default place is
+   `%LOCALAPPDATA%\forro\catalog.sqlite`; put it there, or anywhere and pass `--catalog`.
+4. Preview, Mixxx may stay open: `forro sync --catalog D:\catalog.sqlite`. It finds the library as
+   `doctor` does (on Windows `%LOCALAPPDATA%\Mixxx\mixxxdb.sqlite`); `--db PATH` or `--target NAME`
+   picks another. Read the counts and the preview CSV.
+5. Close Mixxx and run the same command with `--apply`. It prints the backup and the change log;
+   `forro mixxx-undo LOG` reverts it.
 
 Music folders can differ between the machines: files are found by their tags or audio, not their path.
+Two systems on one computer (a dual boot) that cannot read each other's disks are two machines: copy the
+catalog across by hand, on a stick or through a cloud folder, after each update. The copy is a snapshot;
+importing on one side does not change the other, so import in one place only.

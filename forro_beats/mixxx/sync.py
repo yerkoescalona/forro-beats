@@ -1,5 +1,6 @@
 """Bring a Mixxx library to the catalog's values: index its files by Spotify ID, ISRC or audio digest,
-resolve their facts and turn them into gateway changes."""
+resolve their facts and turn them into gateway changes. A track without a rating fact gets stars from
+its Spotify play count, by quintiles over the library's tracks that have plays."""
 
 import sqlite3
 from dataclasses import dataclass, field
@@ -39,6 +40,8 @@ class Library:
 @dataclass
 class Report:
     tracks: int = 0
+    rating_cuts: tuple[int, ...] | None = None  # play-count cut-offs of 2-5 stars, when plays were used
+    with_plays: int = 0  # library tracks with plays > 0, the population of the cut-offs
     by_key: dict[str, int] = field(default_factory=dict)  # how library files were identified
     with_facts: int = 0
     fields: dict[str, dict] = field(default_factory=dict)  # field -> counts (with value, changed, skip reasons)
@@ -97,6 +100,19 @@ def index(tracks: list[TrackRow], catalog_tracks: dict[str, Track], ids=file_ids
     return keys, counts
 
 
+def quintile_cuts(values: list[int]) -> list[int]:
+    """The play counts that separate 1-5 stars so that each gets about a fifth of the values."""
+    if not values:
+        return [0, 0, 0, 0]
+    ordered = sorted(values)
+    return [ordered[max((i + 1) * len(ordered) // 5 - 1, 0)] for i in range(4)]
+
+
+def stars_for(plays: int, cuts: list[int]) -> int:
+    """1 plus the number of cut-offs the play count exceeds."""
+    return 1 + sum(plays > c for c in cuts)
+
+
 def _same(a, b) -> bool:
     norm = (lambda v: bytes(v) if isinstance(v, (bytearray, memoryview)) else v)
     return norm(a) == norm(b)
@@ -133,10 +149,22 @@ def plan(library: Library, keys: dict[int, list[str]], facts_by_key: dict[str, l
     report = Report(tracks=len(library.tracks))
     stats = {f: {"with value": 0, "changed": 0} for f in options.fields}
     library_changes, feature_rows = [], []
+    resolved: dict[int, dict[str, Resolved]] = {}
     for row in library.tracks:
-        facts = [f for k in keys.get(row.id, []) for f in facts_by_key.get(k, [])]
-        values: dict[str, Resolved] = resolve(facts)
-        values = {name: v for name, v in values.items() if name in options.fields}
+        resolved[row.id] = resolve([f for k in keys.get(row.id, []) for f in facts_by_key.get(k, [])])
+    stars: dict[int, int] = {}
+    if "rating" in options.fields:
+        plays = {i: v["plays"].value for i, v in resolved.items()
+                 if "plays" in v and isinstance(v["plays"].value, int) and v["plays"].value > 0}
+        if plays:
+            cuts = quintile_cuts(list(plays.values()))
+            report.rating_cuts, report.with_plays = tuple(cuts), len(plays)
+            stars = {i: stars_for(n, cuts) for i, n in plays.items()}
+    for row in library.tracks:
+        values = {name: v for name, v in resolved[row.id].items() if name in options.fields}
+        if "rating" not in values and row.id in stars:
+            values["rating"] = Resolved(stars[row.id], "measured", "plays", "")
+            stats["rating"]["from plays"] = stats["rating"].get("from plays", 0) + 1
         if not values:
             continue
         report.with_facts += 1
@@ -193,8 +221,10 @@ def plan(library: Library, keys: dict[int, list[str]], facts_by_key: dict[str, l
 
 
 def facts_by_key(catalog: Catalog, field_names) -> dict[str, list[Fact]]:
+    """The facts of the fields, by key; plays come along with rating, which is derived from them."""
+    names = list(field_names) + (["plays"] if "rating" in field_names else [])
     out: dict[str, list[Fact]] = {}
-    for f in catalog.facts(field_names):
+    for f in catalog.facts(names):
         out.setdefault(f.key, []).append(f)
     return out
 

@@ -1,3 +1,4 @@
+import json
 import sqlite3
 
 import pytest
@@ -243,3 +244,47 @@ def test_catalog_status_cli(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "format version 1" in out and "1 tracks, 1 keys (1 spotify)" in out
     assert "playlist         label     exportify:#vinil                  1      1" in out
+
+
+def history_entry(ms, uri, artist="Luiz Gonzaga", title="Asa Branca", **private):
+    return {"ts": "2024-01-01T00:00:00Z", "ms_played": ms, "spotify_track_uri": uri,
+            "master_metadata_album_artist_name": artist, "master_metadata_track_name": title,
+            "ip_addr": "192.0.2.1", **private}
+
+
+def test_import_plays_counts_listened_plays_per_spotify_id(tmp_path, capsys):
+    history = tmp_path / "history"
+    history.mkdir()
+    # As forro-dj's contarReproducoes test: 200 s and 31 s count, a 5 s skip does not, nor a play
+    # without a track (here also a podcast episode).
+    (history / "Streaming_History_Audio_2024.json").write_text(json.dumps([
+        history_entry(200000, f"spotify:track:{A}"),
+        history_entry(31000, f"spotify:track:{A}", title="Asa Branca - Remaster"),
+        history_entry(5000, f"spotify:track:{A}"),
+        history_entry(900000, None, artist=None, title=None),
+        history_entry(900000, "spotify:episode:" + "E" * 22, artist=None, title=None),
+        history_entry(30000, f"spotify:track:{B}", artist="Trio Nordestino", title="Xote"),
+    ]), encoding="utf-8")
+    (history / "Streaming_History_Video_2024.json").write_text("[]", encoding="utf-8")
+    cat_path = tmp_path / "c.sqlite"
+    with Catalog.open(cat_path, create=True) as cat:
+        stats = importers.import_plays(cat, [history])
+        assert (stats["files"], stats["entries"], stats["plays"], stats["short"], stats["no track id"],
+                stats["keys"], stats["added"]) == (1, 6, 3, 1, 2, 2, 2)
+        plays = {f.key: (f.value, f.kind, f.source) for f in cat.facts(["plays"])}
+        assert plays == {f"spotify:{A}": (2, "measured", "spotify-streaming-history"),
+                         f"spotify:{B}": (1, "measured", "spotify-streaming-history")}
+        assert (cat.tracks()[f"spotify:{B}"].artist, cat.tracks()[f"spotify:{B}"].title) == ("Trio Nordestino", "Xote")
+        stored = " ".join(str(v) for (v,) in cat.conn.execute("SELECT value FROM fact UNION ALL SELECT artist "
+                                                              "FROM track"))
+        assert "192.0.2.1" not in stored and "2024-01-01" not in stored
+    (history / "Streaming_History_Audio_2024.json").write_text(json.dumps([
+        history_entry(200000, f"spotify:track:{A}")]), encoding="utf-8")
+    assert cli.main(["catalog-import-plays", str(history), "--catalog", str(cat_path)]) == 0
+    out = capsys.readouterr().out
+    assert "1 files, 1 entries, 1 plays of at least 30 s, 1 tracks" in out and "1 updated" in out
+    assert "1 removed" in out
+    with Catalog.open(cat_path) as cat:
+        assert [(f.key, f.value) for f in cat.facts(["plays"])] == [(f"spotify:{A}", 1)]
+    assert cli.main(["catalog-import-plays", str(tmp_path / "empty"), "--catalog", str(tmp_path / "new.sqlite")]) == 2
+    assert not (tmp_path / "new.sqlite").exists()
