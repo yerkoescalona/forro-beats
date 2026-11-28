@@ -47,4 +47,8 @@ Por enquanto, só a [instalação](install.md), os [grids de batidas no Mixxx](g
 [modelo](model.md) estão em português. O resto aparece em inglês: [catálogo](catalog.md),
 [analisadores](analyzers.md) e [sync entre computadores](sync.md), entre outros.
 
-Versão 0.1.0, licença MIT.
+## Situação
+
+Versão 0.1.0, licença MIT. Usado e testado só no Linux (Debian 13), com o Mixxx 2.5 e 2.6. O código
+tem partes para Windows e macOS, mas elas não foram testadas: nada foi executado em nenhum dos dois
+(veja a [instalação](install.md)). Espere mudanças.

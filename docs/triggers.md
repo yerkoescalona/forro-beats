@@ -1,6 +1,6 @@
 # Logging Mixxx's own changes (optional)
 
-```powershell
+```bash
 forro-beats mixxx-triggers install
 forro-beats mixxx-triggers status
 forro-beats mixxx-triggers remove

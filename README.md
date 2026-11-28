@@ -10,6 +10,9 @@
 
 O **forro-beats** analisa gravações de forró e grava os resultados no software de DJ.
 
+**Usado e testado só no Linux (Debian 13), com o Mixxx 2.5 e 2.6.** O código tem partes para
+Windows e macOS, mas elas não foram testadas: nada foi executado em nenhum dos dois.
+
 ### Por quê
 
 A análise de batidas do Mixxx costuma seguir o triângulo ou a batida aberta e forte da zabumba, que é
@@ -36,6 +39,18 @@ forro doctor
 forro-beats mixxx            # prévia: mostra o que mudaria
 forro-beats mixxx --apply    # grava, com o Mixxx fechado
 ```
+
+### Dados do Spotify
+
+- **Playlists:** os CSVs vêm do [Spotify Playlist Analyzer](https://www.chosic.com/spotify-playlist-analyzer/)
+  do Chosic: cole o link ou o ID de uma playlist e exporte as músicas como CSV. Depois,
+  `forro catalog-import-playlists "Forró em Vinil.csv=#vinil"`. As colunas usadas são `Spotify Track Id`,
+  `ISRC`, `Artist`, `Song`, `Energy` e `Valence`.
+- **Quantas vezes você ouviu cada música:** na sua conta do Spotify, abra as configurações de
+  privacidade (Privacy settings), vá em "Download your data", marque "Extended streaming history" e
+  peça. O Spotify manda um link por e-mail depois (ele diz que pode levar até 30 dias). Descompacte o
+  arquivo e passe a pasta com os `Streaming_History_Audio_*.json` para
+  `forro catalog-import-plays`. O forro guarda só a contagem de vezes por música.
 
 ### O modelo forro-ft1
 
@@ -69,6 +84,20 @@ forro doctor
 forro-beats mixxx            # dry run: shows what would change
 forro-beats mixxx --apply    # writes, with Mixxx closed
 ```
+
+**Used and tested on Linux (Debian 13) only, with Mixxx 2.5 and 2.6.** The code has branches
+for Windows and macOS, but they are untested: nothing has been run on either.
+
+Spotify data for the catalog:
+
+- **Playlists:** CSVs from Chosic's [Spotify Playlist Analyzer](https://www.chosic.com/spotify-playlist-analyzer/):
+  paste a playlist's link or ID and export its songs as CSV, then
+  `forro catalog-import-playlists "Forró em Vinil.csv=#vinil"`. The columns used are `Spotify Track Id`,
+  `ISRC`, `Artist`, `Song`, `Energy` and `Valence`.
+- **Play counts:** in your Spotify account, open the Privacy settings, go to "Download your data", tick
+  "Extended streaming history" and request it. Spotify emails a download link later (it says this can
+  take up to 30 days). Unzip it and pass the folder with the `Streaming_History_Audio_*.json` files to
+  `forro catalog-import-plays`. forro stores only the play count per track.
 
 The documentation sources are in `docs/` (MkDocs); preview them with
 `uvx --with "mkdocs-material>=9.5,<10" --with "mkdocs-static-i18n>=1.2,<2" mkdocs serve`.

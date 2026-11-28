@@ -1,27 +1,5 @@
-"""Playlist CSVs exported by Exportify (or similar Spotify exporters)."""
+"""Old name of forro_beats.playlist_csv, kept so existing imports work."""
 
-import csv
-from pathlib import Path
+from forro_beats.playlist_csv import isrc, label, read_rows, track_id
 
-from forro_beats.tags import spotify_id
-
-
-def read_rows(path: Path) -> list[dict[str, str]]:
-    """Every row with every column, header names stripped of spaces and byte-order marks; missing
-    values are ''."""
-    with open(path, newline="", encoding="utf-8-sig") as f:
-        return [{key.strip().lstrip("﻿").strip(): (value or "") for key, value in row.items()
-                 if key is not None}
-                for row in csv.DictReader(f)]
-
-
-def track_id(row: dict[str, str]) -> str | None:
-    return spotify_id(row.get("Spotify Track Id"))
-
-
-def isrc(row: dict[str, str]) -> str:
-    return (row.get("ISRC") or "").strip().upper()
-
-
-def label(row: dict[str, str]) -> str:
-    return f"{row.get('Artist', '')} - {row.get('Song', '')}"
+__all__ = ["isrc", "label", "read_rows", "track_id"]

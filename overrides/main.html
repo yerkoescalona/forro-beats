@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+
+{% block announce %}
+  {% if config.theme.language == "pt-BR" %}
+    Usado e testado só no Linux (Debian 13), com o Mixxx 2.5 e 2.6. Windows e macOS não foram testados.
+  {% else %}
+    Used and tested on Linux (Debian 13) only, with Mixxx 2.5 and 2.6. Windows and macOS are untested.
+  {% endif %}
+{% endblock %}

@@ -82,8 +82,8 @@ def test_resolve_kind_then_newest_and_playlist_union():
                    fact(value=30, kind="measured", created_at="2026-02-01T00:00:00+00:00", source="t"),
                    fact("rhythm", "xote", "guess"),
                    fact("rhythm", "baiao", "label", created_at="2025-01-01T00:00:00+00:00"),
-                   fact("playlist", "#vinil", "label", "exportify:#vinil"),
-                   fact("playlist", "#bh", "label", "exportify:#bh")])
+                   fact("playlist", "#vinil", "label", "playlist:#vinil"),
+                   fact("playlist", "#bh", "label", "playlist:#bh")])
     assert got["energy"].value == 30 and got["energy"].source == "t"
     assert got["rhythm"].value == "baiao" and got["rhythm"].kind == "label"
     assert got["playlist"].value == ["#bh", "#vinil"]
@@ -139,19 +139,32 @@ def test_import_facts_is_all_or_nothing_and_export(tmp_path, capsys):
     assert [r.field for r in facts_csv.read_facts(out)[0]] == ["plays"]
 
 
-def test_import_exportify_replaces_the_playlist_snapshot(tmp_path):
+def test_import_playlists_replaces_the_playlist_snapshot(tmp_path):
     csv1 = tmp_path / "v.csv"
     csv1.write_text(HEADER + f"1,a,X,95,{A},br1\n2,b,Y,92,{B},\n3,b,Y,92,{B},\n4,c,Z,90,,BR3\n5,d,W,90,,\n",
                     encoding="utf-8")
     with Catalog.open(tmp_path / "c.sqlite", create=True) as cat:
-        stats, = importers.import_exportify(cat, [(csv1, "#vinil")])
+        stats, = importers.import_playlists(cat, [(csv1, "#vinil")])
         assert (stats["rows"], stats["keys"], stats["added"], stats["no id"]) == (5, 3, 3, 1)
         assert cat.tracks()[f"spotify:{A}"].isrc == "BR1"
         assert cat.tracks()["isrc:BR3"].artist == "Z"
         csv1.write_text(HEADER + f"1,a,X,95,{A},br1\n", encoding="utf-8")
-        stats, = importers.import_exportify(cat, [(csv1, "#vinil")])
+        stats, = importers.import_playlists(cat, [(csv1, "#vinil")])
         assert (stats["same"], stats["removed"]) == (1, 2)
         assert [f.key for f in cat.facts(["playlist"])] == [f"spotify:{A}"]
+
+
+def test_import_playlists_removes_the_tags_old_exportify_facts(tmp_path):
+    csv1 = tmp_path / "v.csv"
+    csv1.write_text(HEADER + f"1,a,X,95,{A},br1\n", encoding="utf-8")
+    with Catalog.open(tmp_path / "c.sqlite", create=True) as cat:
+        for key, tag in [(f"spotify:{A}", "#vinil"), (f"spotify:{B}", "#vinil"), (f"spotify:{A}", "#bh")]:
+            cat.add_track(key, key.split(":")[1], None)
+            cat.add_fact(key, "playlist", tag, "label", f"exportify:{tag}")
+        stats, = importers.import_playlists(cat, [(csv1, "#vinil")])
+        assert (stats["added"], stats["migrated"]) == (1, 2)
+        assert {(f.key, f.source) for f in cat.facts(["playlist"])} == {(f"spotify:{A}", "playlist:#vinil"),
+                                                                        (f"spotify:{A}", "exportify:#bh")}
 
 
 def test_import_values_rhythms_and_themes(tmp_path):
@@ -238,12 +251,18 @@ def test_catalog_status_cli(tmp_path, capsys):
     assert not cat.exists()
     csv1 = tmp_path / "v.csv"
     csv1.write_text(HEADER + f"1,a,X,95,{A},br1\n", encoding="utf-8")
-    assert cli.main(["catalog-import-exportify", f"{csv1}=vinil", "--catalog", str(cat)]) == 0
+    assert cli.main(["catalog-import-playlists", f"{csv1}=vinil", "--catalog", str(cat)]) == 0
     capsys.readouterr()
     assert cli.main(["catalog-status", "--catalog", str(cat)]) == 0
     out = capsys.readouterr().out
     assert "format version 1" in out and "1 tracks, 1 keys (1 spotify)" in out
-    assert "playlist         label     exportify:#vinil                  1      1" in out
+    assert "playlist         label     playlist:#vinil                   1      1" in out
+    assert cli.main(["catalog-import-exportify", f"{csv1}=vinil", "--catalog", str(cat)]) == 0
+    capsys.readouterr()
+    with pytest.raises(SystemExit):
+        cli.main(["--help"])
+    help_text = capsys.readouterr().out
+    assert "catalog-import-playlists" in help_text and "exportify" not in help_text.lower()
 
 
 def history_entry(ms, uri, artist="Luiz Gonzaga", title="Asa Branca", **private):

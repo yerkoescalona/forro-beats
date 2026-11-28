@@ -3,7 +3,7 @@
 import sqlite3
 from pathlib import Path
 
-from forro_beats import exportify
+from forro_beats import playlist_csv
 from forro_beats.mixxx.gateway import Change, Changeset
 from forro_beats.mixxx.match import LibraryIndex
 
@@ -19,12 +19,12 @@ def read_tracks(db: sqlite3.Connection) -> list[tuple[int, str, str | None]]:
 def read_playlist(path: Path) -> list[dict]:
     """One dict per distinct track: Spotify id, ISRC and an "Artist - Song" label."""
     seen, out = set(), []
-    for row in exportify.read_rows(path):
-        track = exportify.track_id(row)
+    for row in playlist_csv.read_rows(path):
+        track = playlist_csv.track_id(row)
         if not track or track in seen:
             continue
         seen.add(track)
-        out.append({"id": track, "isrc": exportify.isrc(row), "label": exportify.label(row)})
+        out.append({"id": track, "isrc": playlist_csv.isrc(row), "label": playlist_csv.label(row)})
     return out
 
 

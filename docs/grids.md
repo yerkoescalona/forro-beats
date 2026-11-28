@@ -4,31 +4,35 @@
 
 Mixxx can stay open: a dry run only reads the library.
 
-```powershell
-forro-beats mixxx --model C:\path\to\forro-ft1.ckpt --limit 5
+```bash
+forro-beats mixxx --model ~/models/forro-ft1.ckpt --limit 5
 ```
 
-It finds the library in `%LOCALAPPDATA%\Mixxx\mixxxdb.sqlite`. If yours is somewhere else (Mixxx's
-`--settings-path`), add `--db C:\path\to\mixxxdb.sqlite`. Each track is analysed once, which takes a few
-seconds per track on a CPU. The results are cached in `%LOCALAPPDATA%\forro-beats\beats`, so later runs
+It finds the library in `~/.mixxx/mixxxdb.sqlite`, else in the Flatpak's
+`~/.var/app/org.mixxx.Mixxx/.mixxx/mixxxdb.sqlite`. If yours is somewhere else (Mixxx's
+`--settings-path`), add `--db /path/to/mixxxdb.sqlite`. Each track is analysed once, which takes a few
+seconds per track on a CPU. The results are cached in `~/.cache/forro-beats/beats`, so later runs
 are fast.
 
 The run prints what it would do per track, a summary, and the path of a plan CSV in
-`%LOCALAPPDATA%\forro-beats\plans` (it opens in Excel). Nothing is written.
+`~/.cache/forro-beats/plans` (it opens in any spreadsheet). Nothing is written.
+
+All of this was used and tested on Linux (Debian 13) only. On Windows and macOS (untested) the library,
+cache and plans are looked for where those systems keep them (see [Install](install.md)).
 
 To narrow it down:
 
 - `--only "feira de mangaio" "sao joao"`: tracks whose file name contains one of these. Case and accents
   are ignored.
-- `--under D:\Music\forro`: tracks inside one folder.
+- `--under ~/Music/forro`: tracks inside one folder.
 - `--limit N`: the first N tracks left after the other filters.
 
 ## Apply
 
 Close Mixxx, then run the same command with `--apply`:
 
-```powershell
-forro-beats mixxx --model C:\path\to\forro-ft1.ckpt --only "feira de mangaio" --apply
+```bash
+forro-beats mixxx --model ~/models/forro-ft1.ckpt --only "feira de mangaio" --apply
 ```
 
 It refuses to write while Mixxx is running, or when it cannot check that. Before writing, it makes a
@@ -49,8 +53,8 @@ do not, you edited it in Mixxx, and it is kept.
 
 The apply step prints the exact commands. With Mixxx closed:
 
-```powershell
-forro-beats mixxx-undo "C:\Users\you\AppData\Local\forro-beats\plans\mixxxdb-20261029-210000-123456-apply.jsonl"
+```bash
+forro-beats mixxx-undo ~/.cache/forro-beats/plans/mixxxdb-20261029-210000-123456-apply.jsonl
 ```
 
 This puts back the old values from the change log, track by track, where the grid is still the one
@@ -60,8 +64,8 @@ writes its own change log.
 To put the whole library back as it was at the backup, including anything else you changed in Mixxx
 after it:
 
-```powershell
-forro-beats mixxx-restore "C:\Users\you\AppData\Local\Mixxx\forro-beats-backups\mixxxdb-20261029-210000.sqlite"
+```bash
+forro-beats mixxx-restore ~/.mixxx/forro-beats-backups/mixxxdb-20261029-210000.sqlite
 ```
 
 
@@ -96,7 +100,8 @@ other beat does not give a steady grid at half tempo (a waltz, say), the track i
 
 ## The MP3 offset
 
-Mixxx 2.5 decodes MP3 with libmad, on Windows as on Linux. libmad keeps the encoder delay and the
+Mixxx 2.5 decodes MP3 with libmad on Linux, where this was measured. Its Windows build (untested
+here) is configured with libmad too. libmad keeps the encoder delay and the
 decoder delay at the start of the file. Beat This! reads audio with libsndfile, which removes both. So
 the same beat sits about 23 to 25 ms later in Mixxx. forro-beats reads the encoder delay from each file's
 LAME header and shifts the grid by that delay plus 529 samples. FLAC, WAV and AIFF need no shift.

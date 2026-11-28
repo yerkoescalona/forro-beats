@@ -39,9 +39,9 @@ model is recorded in a `STEM_MODEL` tag. Before it is put in place, the file mus
 checks (re-implemented here). It is written as a hidden `.Song.stem.mp4.part` in the target folder,
 compared byte for byte, then linked into place: an existing file is **never overwritten**. A valid
 `Song.stem.mp4` already there is kept and not made again; any other file under that name makes the track
-fail. The temporary WAVs go to `tmp` in the forro-beats cache folder (`~/.cache/forro-beats`, on Windows
-`%LOCALAPPDATA%\forro-beats`) and are deleted afterwards, also when a step fails. A separation takes
-minutes per track on a CPU; Demucs downloads its weights from Hugging Face on first use. The catalog
+fail. The temporary WAVs go to `tmp` in the forro-beats cache folder (`~/.cache/forro-beats`; on
+Windows, untested, `%LOCALAPPDATA%\forro-beats`) and are deleted afterwards, also when a step fails.
+A separation takes minutes per track on a CPU; Demucs downloads its weights from Hugging Face on first use. The catalog
 holds no paths: a cached result is reused without looking for the file, so after deleting a stem file run
 again with `--force`.
 

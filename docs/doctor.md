@@ -1,6 +1,6 @@
 # Check the setup: `forro doctor`
 
-```powershell
+```bash
 forro doctor
 ```
 

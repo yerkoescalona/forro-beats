@@ -10,7 +10,7 @@ import csv
 import sqlite3
 from pathlib import Path
 
-from forro_beats import exportify
+from forro_beats import playlist_csv
 from forro_beats.mixxx.gateway import Change, Changeset
 from forro_beats.mixxx.match import LibraryIndex
 
@@ -49,8 +49,8 @@ def read_features(paths: list[Path]) -> tuple[dict[str, Features], dict[str, Fea
     by_isrc: dict[str, Features] = {}
     conflicts = 0
     for path in paths:
-        for row in exportify.read_rows(path):
-            track = exportify.track_id(row)
+        for row in playlist_csv.read_rows(path):
+            track = playlist_csv.track_id(row)
             energy, valence = parse_percent(row.get("Energy")), parse_percent(row.get("Valence"))
             if not track or energy is None or valence is None:
                 continue
@@ -58,7 +58,7 @@ def read_features(paths: list[Path]) -> tuple[dict[str, Features], dict[str, Fea
                 conflicts += by_id[track] != (energy, valence)
                 continue
             by_id[track] = (energy, valence)
-            if isrc := exportify.isrc(row):
+            if isrc := playlist_csv.isrc(row):
                 by_isrc.setdefault(isrc, (energy, valence))
     return by_id, by_isrc, conflicts
 

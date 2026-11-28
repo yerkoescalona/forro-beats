@@ -44,5 +44,6 @@ Em português: veja [o site em português](pt/).
 
 ## Status
 
-Version 0.1.0, MIT licence. Tested on Debian 13 with Mixxx 2.5 and 2.6; the Windows path is used
-for one library. Expect changes.
+Version 0.1.0, MIT licence. Used and tested on Linux (Debian 13) only, with Mixxx 2.5 and 2.6. The
+code has branches for Windows and macOS, but they are untested: nothing has been run on either (see
+[Install](install.md)). Expect changes.

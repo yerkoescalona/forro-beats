@@ -8,7 +8,7 @@ from collections.abc import Iterable
 from datetime import datetime, timezone
 from pathlib import Path
 
-from forro_beats import exportify
+from forro_beats import playlist_csv
 from forro_beats.audiohash import audio_digest
 from forro_beats.catalog import facts_csv, grids
 from forro_beats.catalog.fields import FactError
@@ -37,17 +37,18 @@ def file_key(path: Path) -> tuple[str | None, str | None, str | None]:
         return None, None, None
 
 
-def import_exportify(catalog: Catalog, playlists: list[tuple[Path, str]]) -> list[dict]:
-    """A playlist fact (label, source exportify:<tag>) per track of each CSV. A CSV is the whole
-    playlist: tracks no longer in it lose that source's fact."""
+def import_playlists(catalog: Catalog, playlists: list[tuple[Path, str]]) -> list[dict]:
+    """A playlist fact (label, source playlist:<tag>) per track of each CSV. A CSV is the whole
+    playlist: tracks no longer in it lose that source's fact. The tag's facts under the old source
+    name exportify:<tag> are removed."""
     stamp, out = now(), []
     for path, tag in playlists:
-        source = f"exportify:{tag}"
+        source = f"playlist:{tag}"
         stats = {"tag": tag, "rows": 0, "keys": 0, "no id": 0}
         keys = set()
-        for row in exportify.read_rows(path):
+        for row in playlist_csv.read_rows(path):
             stats["rows"] += 1
-            spotify, isrc = exportify.track_id(row), exportify.isrc(row) or None
+            spotify, isrc = playlist_csv.track_id(row), playlist_csv.isrc(row) or None
             key = track_key(spotify, isrc)
             if key is None:
                 stats["no id"] += 1
@@ -58,9 +59,13 @@ def import_exportify(catalog: Catalog, playlists: list[tuple[Path, str]]) -> lis
                 _count(stats, catalog.add_fact(key, "playlist", tag, "label", source, created_at=stamp))
         stats["keys"] = len(keys)
         stats["removed"] = catalog.remove_facts("playlist", source, keep=keys)
+        stats["migrated"] = catalog.remove_facts("playlist", f"exportify:{tag}")
         out.append(stats)
     catalog.commit()
     return out
+
+
+import_exportify = import_playlists  # old name
 
 
 def _percent(text: str | None) -> int | None:
@@ -157,15 +162,15 @@ def theme_files(paths: Iterable[Path]) -> list[Path]:
 
 
 def import_themes(catalog: Catalog, paths: Iterable[Path], source: str = "forro-themes") -> dict:
-    """theme and theme_secondary (guess) from forro-themes output: Exportify columns plus
+    """theme and theme_secondary (guess) from forro-themes output: playlist CSV columns plus
     primary_theme and secondary_theme."""
     stamp = now()
     files = theme_files(paths)
     stats = {"files": len(files), "rows": 0, "no id": 0, "no theme": 0, "keys": set()}
     for path in files:
-        for row in exportify.read_rows(path):
+        for row in playlist_csv.read_rows(path):
             stats["rows"] += 1
-            spotify, isrc = exportify.track_id(row), exportify.isrc(row) or None
+            spotify, isrc = playlist_csv.track_id(row), playlist_csv.isrc(row) or None
             key = track_key(spotify, isrc)
             if key is None:
                 stats["no id"] += 1
@@ -198,7 +203,7 @@ def import_rhythms(catalog: Catalog, path: Path, source: str = "by-ear") -> dict
     audio file's tags, else its audio digest. The newest row of a file wins."""
     stats = {"rows": 0, "no rhythm": 0, "file not found": 0}
     newest: dict[str, tuple[str, str, str]] = {}  # location -> (rhythm, time, "Artist - Title")
-    for row in exportify.read_rows(path):
+    for row in playlist_csv.read_rows(path):
         stats["rows"] += 1
         rhythm, location = (row.get("rhythm") or "").strip(), (row.get("path") or "").strip()
         if not rhythm or not location:

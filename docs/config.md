@@ -1,6 +1,6 @@
 # Config file (optional)
 
-forro-beats reads `%APPDATA%\forro\config.toml` on Windows, `~/.config/forro/config.toml` elsewhere,
+forro-beats reads `~/.config/forro/config.toml` (on Windows, untested: `%APPDATA%\forro\config.toml`),
 or the file named by the `FORRO_CONFIG` environment variable. Without one, it uses the defaults. Every
 field is optional:
 

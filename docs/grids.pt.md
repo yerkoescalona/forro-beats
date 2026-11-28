@@ -4,31 +4,36 @@
 
 O Mixxx pode ficar aberto: a prévia só lê a biblioteca.
 
-```powershell
-forro-beats mixxx --model C:\path\to\forro-ft1.ckpt --limit 5
+```bash
+forro-beats mixxx --model ~/models/forro-ft1.ckpt --limit 5
 ```
 
-Ele procura a biblioteca em `%LOCALAPPDATA%\Mixxx\mixxxdb.sqlite`. Se a sua está em outro lugar
-(`--settings-path` do Mixxx), acrescente `--db C:\path\to\mixxxdb.sqlite`. Cada música é analisada uma
-vez, o que leva alguns segundos por música num CPU. Os resultados ficam guardados em
-`%LOCALAPPDATA%\forro-beats\beats`, então as próximas execuções são rápidas.
+Ele procura a biblioteca em `~/.mixxx/mixxxdb.sqlite` e, se não achar, na do Flatpak,
+`~/.var/app/org.mixxx.Mixxx/.mixxx/mixxxdb.sqlite`. Se a sua está em outro lugar (`--settings-path` do
+Mixxx), acrescente `--db /caminho/para/mixxxdb.sqlite`. Cada música é analisada uma vez, o que leva
+alguns segundos por música num CPU. Os resultados ficam guardados em `~/.cache/forro-beats/beats`,
+então as próximas execuções são rápidas.
 
 A execução mostra o que faria em cada música, um resumo e o caminho de um CSV com o plano em
-`%LOCALAPPDATA%\forro-beats\plans` (abre no Excel). Nada é gravado.
+`~/.cache/forro-beats/plans` (abre em qualquer planilha). Nada é gravado.
+
+Tudo isso foi usado e testado só no Linux (Debian 13). No Windows e no macOS (não testados), a
+biblioteca, o cache e os planos são procurados onde esses sistemas os guardam (veja a
+[instalação](install.md)).
 
 Para filtrar:
 
 - `--only "feira de mangaio" "sao joao"`: músicas cujo nome de arquivo contém um desses textos.
   Maiúsculas e acentos são ignorados.
-- `--under D:\Music\forro`: músicas dentro de uma pasta.
+- `--under ~/Music/forro`: músicas dentro de uma pasta.
 - `--limit N`: as primeiras N músicas que sobram depois dos outros filtros.
 
 ## Gravar
 
 Feche o Mixxx e rode o mesmo comando com `--apply`:
 
-```powershell
-forro-beats mixxx --model C:\path\to\forro-ft1.ckpt --only "feira de mangaio" --apply
+```bash
+forro-beats mixxx --model ~/models/forro-ft1.ckpt --only "feira de mangaio" --apply
 ```
 
 Ele se recusa a gravar enquanto o Mixxx está aberto, ou quando não consegue verificar isso. Antes de
@@ -49,8 +54,8 @@ batem, você o editou no Mixxx, e ele é mantido.
 
 A gravação mostra os comandos exatos. Com o Mixxx fechado:
 
-```powershell
-forro-beats mixxx-undo "C:\Users\you\AppData\Local\forro-beats\plans\mixxxdb-20261029-210000-123456-apply.jsonl"
+```bash
+forro-beats mixxx-undo ~/.cache/forro-beats/plans/mixxxdb-20261029-210000-123456-apply.jsonl
 ```
 
 Isso devolve os valores antigos do registro de mudanças, música por música, onde o grid ainda é o que o
@@ -60,8 +65,8 @@ antes e grava o seu próprio registro de mudanças.
 Para voltar a biblioteca inteira ao estado do backup, incluindo qualquer outra coisa que você mudou no
 Mixxx depois dele:
 
-```powershell
-forro-beats mixxx-restore "C:\Users\you\AppData\Local\Mixxx\forro-beats-backups\mixxxdb-20261029-210000.sqlite"
+```bash
+forro-beats mixxx-restore ~/.mixxx/forro-beats-backups/mixxxdb-20261029-210000.sqlite
 ```
 
 
@@ -97,7 +102,8 @@ andamento (uma valsa, por exemplo), a música é pulada.
 
 ## A diferença do MP3
 
-O Mixxx 2.5 decodifica MP3 com a libmad, no Windows e no Linux. A libmad mantém o atraso do codificador
+O Mixxx 2.5 decodifica MP3 com a libmad no Linux, onde isso foi medido. A versão para Windows (não
+testada aqui) também é configurada com a libmad. A libmad mantém o atraso do codificador
 e o atraso do decodificador no começo do arquivo. O Beat This! lê o áudio com a libsndfile, que remove
 os dois. Por isso a mesma batida fica cerca de 23 a 25 ms mais tarde no Mixxx. O forro-beats lê o
 atraso do codificador no cabeçalho LAME de cada arquivo e desloca o grid por esse atraso mais 529

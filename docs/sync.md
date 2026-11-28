@@ -37,22 +37,27 @@ rating).
 
 ### First run on another machine
 
+forro-beats has been used and tested on Linux (Debian 13) only; these steps are untested on Windows
+and macOS (see [Install](install.md)).
+
 Build and update the catalog where the analysis runs (run the importers, or let other tools write
 facts CSVs and import them, then `forro catalog-status` to check). Then, on the machine with the Mixxx
 library:
 
 1. Install the core package, without `[beats]`: sync needs no PyTorch.
-   `uv tool install --python 3.13 C:\path\to\forro_beats-0.1.0-py3-none-any.whl`
+   `uv tool install --python 3.13 /path/to/forro_beats-0.1.0-py3-none-any.whl`
 2. `forro doctor`: it should find Mixxx and the library, and say whether it may write to it.
-3. Copy `catalog.sqlite` over (a USB stick will do; it holds no paths). On Windows its default place is
-   `%LOCALAPPDATA%\forro\catalog.sqlite`; put it there, or anywhere and pass `--catalog`.
-4. Preview, Mixxx may stay open: `forro sync --catalog D:\catalog.sqlite`. It finds the library as
-   `doctor` does (on Windows `%LOCALAPPDATA%\Mixxx\mixxxdb.sqlite`); `--db PATH` or `--target NAME`
-   picks another. Read the counts and the preview CSV.
+3. Copy `catalog.sqlite` over (a USB stick will do; it holds no paths). Its default place is
+   `~/.local/share/forro/catalog.sqlite` (on Windows, untested: `%LOCALAPPDATA%\forro\catalog.sqlite`);
+   put it there, or anywhere and pass `--catalog`.
+4. Preview, Mixxx may stay open: `forro sync --catalog /media/stick/catalog.sqlite`. It finds the
+   library as `doctor` does; `--db PATH` or `--target NAME` picks another. Read the counts and the
+   preview CSV.
 5. Close Mixxx and run the same command with `--apply`. It prints the backup and the change log;
    `forro mixxx-undo LOG` reverts it.
 
 Music folders can differ between the machines: files are found by their tags or audio, not their path.
-Two systems on one computer (a dual boot) that cannot read each other's disks are two machines: copy the
-catalog across by hand, on a stick or through a cloud folder, after each update. The copy is a snapshot;
-importing on one side does not change the other, so import in one place only.
+Two systems on one computer (a dual boot) that cannot read each other's disks would be two machines:
+copy the catalog across by hand, on a stick or through a cloud folder, after each update. The copy is a
+snapshot; importing on one side does not change the other, so import in one place only. A dual boot
+with Windows on the other side is untested, like everything on Windows.

@@ -117,7 +117,7 @@ def add_tags(sub):
                                    "already in a comment is removed. Then search Mixxx for `#vinil`, "
                                    "`#vinil #bh` (both) or `#vinil -#bh`. Dry run by default.")
     p.add_argument("playlists", nargs="+", type=playlist_arg, metavar="CSV=TAG",
-                   help="a playlist CSV exported from Spotify (Exportify) and its tag")
+                   help="a Spotify playlist CSV (Chosic's Spotify Playlist Analyzer export) and its tag")
     p.add_argument("-v", "--verbose", action="store_true", help="list playlist tracks not in the library")
     add_write_options(p)
     p.set_defaults(func=run_tags)
@@ -166,15 +166,17 @@ def add_catalog(p):
                         "%%LOCALAPPDATA%%\\forro on Windows, ~/.local/share/forro elsewhere)")
 
 
-def add_catalog_import_exportify(sub):
-    p = sub.add_parser("catalog-import-exportify", help="record playlist membership from Exportify CSVs in "
-                                                        "the catalog",
-                       description="One playlist fact (#tag, label) per track, keyed by its Spotify ID, else "
+def add_catalog_import_playlists(sub):
+    p = sub.add_parser("catalog-import-playlists", help="record playlist membership from Spotify playlist "
+                                                        "CSVs in the catalog",
+                       description="The CSVs are exports of Chosic's Spotify Playlist Analyzer "
+                                   "(https://www.chosic.com/spotify-playlist-analyzer/). One playlist fact "
+                                   "(#tag, label, source playlist:#tag) per track, keyed by its Spotify ID, else "
                                    "ISRC. A CSV is the whole playlist: tracks no longer in it lose its tag in "
                                    "the catalog (sync never removes tags from Mixxx).")
     p.add_argument("playlists", nargs="+", type=playlist_arg, metavar="CSV=TAG")
     add_catalog(p)
-    p.set_defaults(func=run_catalog_import_exportify)
+    p.set_defaults(func=run_catalog_import_playlists)
 
 
 def add_catalog_import_values(sub):
@@ -617,19 +619,20 @@ def print_outcomes(stats: dict) -> str:
     return ", ".join(f"{stats.get(k, 0)} {k}" for k in ("added", "updated", "same"))
 
 
-def run_catalog_import_exportify(args) -> int:
+def run_catalog_import_playlists(args) -> int:
     config = config_or_none()
     if config is None or (catalog := open_catalog(args, config, create=True)) is None:
         return 2
     with catalog:
         try:
-            results = importers.import_exportify(catalog, args.playlists)
+            results = importers.import_playlists(catalog, args.playlists)
         except OSError as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
     for s in results:
         print(f"  {s['tag']:<10} {s['rows']:4d} rows, {s['keys']} tracks: {print_outcomes(s)}, "
-              f"{s['removed']} removed, {s['no id']} rows without Spotify ID or ISRC")
+              f"{s['removed']} removed, {s['no id']} rows without Spotify ID or ISRC"
+              + (f", {s['migrated']} facts under the old source exportify:{s['tag']} removed" if s['migrated'] else ""))
     print(f"catalog: {catalog.path}")
     return 0
 
@@ -1015,6 +1018,10 @@ def run_restore(args) -> int:
     return 0
 
 
+# Old command names that still work but are not listed in --help.
+OLD_COMMANDS = {"catalog-import-exportify": "catalog-import-playlists"}
+
+
 def main(argv=None) -> int:
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -1034,7 +1041,7 @@ def main(argv=None) -> int:
     add_features(sub)
     add_grid_export(sub)
     add_grid_import(sub)
-    add_catalog_import_exportify(sub)
+    add_catalog_import_playlists(sub)
     add_catalog_import_values(sub)
     add_catalog_import_mixxx_grids(sub)
     add_catalog_import_themes(sub)
@@ -1046,6 +1053,10 @@ def main(argv=None) -> int:
     add_analyze(sub)
     add_sync(sub)
     add_doctor(sub)
+    argv = list(sys.argv[1:] if argv is None else argv)
+    command = next((i for i, a in enumerate(argv) if not a.startswith("-")), None)
+    if command is not None and argv[command] in OLD_COMMANDS:
+        argv[command] = OLD_COMMANDS[argv[command]]
     args = parser.parse_args(argv)
     return args.func(args)
 
