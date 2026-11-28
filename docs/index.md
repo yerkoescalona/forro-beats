@@ -40,7 +40,7 @@ To cite the software, use the "Cite this repository" button on
 [GitHub](https://github.com/yerkoescalona/forro-beats) (from `CITATION.cff`). Releases of the
 software will get their own Zenodo DOI.
 
-Em português: veja [Português](pt.md).
+Em português: veja [o site em português](pt/).
 
 ## Status
 

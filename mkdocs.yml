@@ -7,6 +7,7 @@ edit_uri: edit/main/docs/
 
 theme:
   name: material
+  language: en
   palette:
     - media: "(prefers-color-scheme: light)"
       scheme: default
@@ -28,7 +29,6 @@ theme:
 
 nav:
   - Home: index.md
-  - Português: pt.md
   - Install: install.md
   - Check the setup: doctor.md
   - Configuration: config.md
@@ -40,6 +40,42 @@ nav:
   - Sync and other machines: sync.md
   - Other commands: commands.md
   - Licence: licence.md
+
+plugins:
+  - search
+  - i18n:
+      docs_structure: suffix
+      fallback_to_default: true
+      reconfigure_material: true
+      languages:
+        - locale: en
+          name: English
+          default: true
+          build: true
+        - locale: pt
+          name: Português (Brasil)
+          build: true
+          site_description: Análise de forró para software de DJ
+          theme:
+            language: pt-BR
+            palette:
+              - toggle:
+                  name: Modo escuro
+              - toggle:
+                  name: Modo claro
+          nav_translations:
+            Home: Início
+            Install: Instalação
+            Check the setup: Conferir a instalação
+            Configuration: Configuração
+            Beat grids for Mixxx: Grids de batidas no Mixxx
+            Logging Mixxx's changes: Registrar as mudanças do Mixxx
+            Catalog and facts: Catálogo e dados
+            Analyzers: Analisadores
+            The forro-ft1 model: O modelo forro-ft1
+            Sync and other machines: Sync e outros computadores
+            Other commands: Outros comandos
+            Licence: Licença
 
 markdown_extensions:
   - admonition

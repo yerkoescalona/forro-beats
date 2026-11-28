@@ -1,6 +1,6 @@
-# Português
+# forro-beats
 
-O **forro-beats** analisa gravações de forró e grava os resultados no software de DJ.
+Ferramentas que analisam gravações de forró e gravam os resultados no software de DJ.
 
 ## Por quê
 
@@ -29,6 +29,8 @@ forro-beats mixxx            # prévia: mostra o que mudaria
 forro-beats mixxx --apply    # grava, com o Mixxx fechado
 ```
 
+Comece pela [instalação](install.md) e depois veja os [grids de batidas no Mixxx](grids.md).
+
 ## O modelo forro-ft1
 
 [![DOI do modelo](https://zenodo.org/badge/DOI/10.5281/zenodo.24629152.svg)](https://doi.org/10.5281/zenodo.24629152)
@@ -37,11 +39,12 @@ forro-beats mixxx --apply    # grava, com o Mixxx fechado
 teste, ele acerta o andamento em 19 (o modelo original, em 15) e a medida F das batidas sobe de 0,912
 para 0,945. O arquivo (81 MB, licença MIT) está no Zenodo:
 [10.5281/zenodo.24629152](https://doi.org/10.5281/zenodo.24629152). Detalhes na
-[página do modelo](model.md) (em inglês).
+[página do modelo](model.md).
 
 ## Mais
 
-O resto da documentação está em inglês: [instalação](install.md), [grids no Mixxx](grids.md),
-[catálogo](catalog.md), [analisadores](analyzers.md) e [sync entre computadores](sync.md).
+Por enquanto, só a [instalação](install.md), os [grids de batidas no Mixxx](grids.md) e o
+[modelo](model.md) estão em português. O resto aparece em inglês: [catálogo](catalog.md),
+[analisadores](analyzers.md) e [sync entre computadores](sync.md), entre outros.
 
-Licença MIT.
+Versão 0.1.0, licença MIT.
