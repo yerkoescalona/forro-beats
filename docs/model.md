@@ -6,6 +6,7 @@ triangle to double tempo.
 
 | | |
 |---|---|
+| Download | [Zenodo, DOI 10.5281/zenodo.24629152](https://doi.org/10.5281/zenodo.24629152) ([direct file](https://zenodo.org/records/24629152/files/forro-ft1.ckpt?download=1)) |
 | File | `forro-ft1.ckpt`, 81 MB (20.3 M parameters, PyTorch Lightning checkpoint: weights and hyperparameters, no optimizer state) |
 | SHA-256 | `455c7f4e204d8bf89609136c0187a8a82968347bb4d0462bbd2dc708384ecbcb` |
 | Base model | Beat This! `final0` (Foscarin, Schlüter, Widmer, ISMIR 2024) |
@@ -34,6 +35,8 @@ Slowed down to 70 % speed, `final0` gets the tempo level right on 3 of 19 tracks
 ## Use
 
 ```bash
+curl -L -o forro-ft1.ckpt "https://zenodo.org/records/24629152/files/forro-ft1.ckpt?download=1"
+sha256sum forro-ft1.ckpt   # compare with the SHA-256 above
 forro analyze --with beats --model forro-ft1.ckpt FILES...
 forro-beats mixxx --model forro-ft1.ckpt        # write grids into a Mixxx library
 ```
