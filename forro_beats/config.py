@@ -23,6 +23,7 @@ class Config:
     backup_dir: Path | None = None
     catalog: Path | None = None
     sync_fields: tuple[str, ...] | None = None  # [sync] fields; None: sync's defaults
+    analyze: dict[str, dict] = field(default_factory=dict)  # [analyze.<name>] settings per analyzer
 
 
 def config_path() -> Path:
@@ -72,6 +73,9 @@ def load_config(path: Path | None = None) -> Config:
         if not isinstance(sync, dict):
             raise ConfigError("[sync] must be a table")
         sync_fields = sync.get("fields")
+        analyze = data.get("analyze", {})
+        if not isinstance(analyze, dict) or not all(isinstance(v, dict) for v in analyze.values()):
+            raise ConfigError("[analyze] must hold one table per analyzer, e.g. [analyze.beats]")
         return Config(
             path=path,
             default_target=default,
@@ -83,6 +87,7 @@ def load_config(path: Path | None = None) -> Config:
             backup_dir=Path(backup_dir).expanduser() if backup_dir else None,
             catalog=Path(catalog).expanduser() if catalog else None,
             sync_fields=None if sync_fields is None else tuple(_strings(sync_fields, "sync.fields")),
+            analyze={name: dict(settings) for name, settings in analyze.items()},
         )
     except ConfigError as e:
         raise ConfigError(f"{path}: {e}") from None

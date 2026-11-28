@@ -10,6 +10,9 @@ from datetime import datetime
 from pathlib import Path
 
 from forro_beats import __version__, doctor
+from forro_beats.analyzers import Unavailable
+from forro_beats.analyzers import registry as analyzer_registry
+from forro_beats.analyzers import run as analyzer_run
 from forro_beats.beatfile import write_beats
 from forro_beats.catalog import importers
 from forro_beats.catalog.store import Catalog, CatalogError, default_path
@@ -249,6 +252,26 @@ def add_catalog_status(sub):
                                               "kind and source")
     add_catalog(p)
     p.set_defaults(func=run_catalog_status)
+
+
+def add_analyze(sub):
+    p = sub.add_parser("analyze", help="run analyzers on audio files and record their results in the catalog",
+                       description="Each file is named in the catalog by its SPOTIFY_URI tag, else its ISRC tag, "
+                                   "else a digest of its audio. Results are cached per analyzer version and "
+                                   "audio digest, so re-tagged, moved or duplicate files are not analysed again. "
+                                   "Facts get the source <analyzer>:<version>. Built-in analyzer: beats (Beat "
+                                   "This! beats and the grid forro-beats would write; needs the beats extra). "
+                                   "Settings per analyzer: [analyze.<name>] in the config file.")
+    p.add_argument("files", nargs="*", type=Path, metavar="FILE", help="audio files")
+    p.add_argument("--with", dest="analyzers", required=True, action="append", metavar="NAME[,NAME]",
+                   help="the analyzers to run (repeatable)")
+    add_catalog(p)
+    p.add_argument("--model", help="model of the analyzer (one analyzer only); beats: a Beat This! checkpoint "
+                                   "file or name (default: the config's [analyze.beats] model, else final0)")
+    p.add_argument("--force", action="store_true", help="analyse again instead of using cached results")
+    p.add_argument("--jobs", type=int, default=1, metavar="N", help="files analysed in parallel (default: 1)")
+    add_library(p)
+    p.set_defaults(func=run_analyze, parser=p)
 
 
 def add_sync(sub):
@@ -748,6 +771,82 @@ def run_catalog_status(args) -> int:
     return 0
 
 
+def run_analyze(args) -> int:
+    names = list(dict.fromkeys(n.strip() for arg in args.analyzers for n in arg.split(",") if n.strip()))
+    if not names:
+        args.parser.error("--with needs an analyzer name")
+    known = analyzer_registry.available()
+    if unknown := [n for n in names if n not in known]:
+        args.parser.error(f"unknown analyzer {', '.join(unknown)}; available: {', '.join(sorted(known))}")
+    if args.model is not None and len(names) != 1:
+        args.parser.error("--model needs exactly one analyzer in --with")
+    if args.files and (args.db is not None or args.target is not None):
+        args.parser.error("give audio files or a library (--db/--target), not both")
+    if not args.files and args.db is None and args.target is None:
+        args.parser.error("give audio files, or a library with --db or --target")
+    if args.jobs < 1:
+        args.parser.error("--jobs must be 1 or more")
+    config = config_or_none()
+    if config is None:
+        return 2
+    specs = []
+    for name in names:
+        settings = dict(config.analyze.get(name, {}))
+        if args.model is not None:
+            settings["model"] = args.model
+        specs.append((name, settings))
+    try:
+        analyzers = [analyzer_registry.load(name, settings) for name, settings in specs]
+    except Exception as e:  # a third-party analyzer that cannot be imported or built
+        print(f"error: cannot load analyzer: {e}", file=sys.stderr)
+        return 2
+    for analyzer in analyzers:
+        if problem := analyzer.check():
+            print(f"error: {problem}", file=sys.stderr)
+            return 2
+    if args.files:
+        paths = [p.expanduser() for p in args.files]
+    else:
+        db_path = find_db(args, config)
+        if db_path is None:
+            return 2
+        tracks, = read_library(db_path, read_tracks)
+        paths = sorted(tracks)
+        print(f"library: {db_path} ({len(paths)} tracks)")
+    if (catalog := open_catalog(args, config, create=True)) is None:
+        return 2
+
+    def progress(i, n, path, ctx, outcomes):
+        states = ", ".join(f"{a.name} {o.status}" + (f" ({'; '.join(o.notes)})" if o.notes else "")
+                           for a, o in zip(analyzers, outcomes))
+        print(f"[{i}/{n}] {states}  {path}", flush=True)
+
+    for analyzer in analyzers:
+        print(f"analyzer: {analyzer_run.source(analyzer)}")
+    t0 = time.perf_counter()
+    with catalog:
+        try:
+            report = analyzer_run.run(catalog, paths, analyzers, specs, force=args.force, jobs=args.jobs,
+                                      progress=progress)
+        except Unavailable as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+    print(f"{report.files} files in {time.perf_counter() - t0:.1f} s"
+          + (f", {report.unreadable} unreadable" if report.unreadable else ""))
+    for analyzer in analyzers:
+        counts = ", ".join(f"{n} {status}" for (name, status), n in sorted(report.status.items())
+                           if name == analyzer.name)
+        print(f"  {analyzer.name}: {counts or 'nothing'}")
+        for (name, note), n in sorted(report.notes.items()):
+            if name == analyzer.name:
+                print(f"    {n:4d}  {note}")
+    print(f"facts: {print_outcomes(report.facts)}")
+    for path, name, message in report.errors:
+        print(f"error: {name + ': ' if name else ''}{path}: {message}", file=sys.stderr)
+    print(f"catalog: {catalog.path}")
+    return 1 if report.errors else 0
+
+
 def run_sync(args) -> int:
     config = config_or_none()
     if config is None:
@@ -941,6 +1040,7 @@ def main(argv=None) -> int:
     add_catalog_import_facts(sub)
     add_catalog_export_facts(sub)
     add_catalog_status(sub)
+    add_analyze(sub)
     add_sync(sub)
     add_doctor(sub)
     args = parser.parse_args(argv)

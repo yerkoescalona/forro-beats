@@ -12,8 +12,9 @@ right steps of the bar on all 10 tracks; Mixxx 2.5 with the author's analyser se
 
 You need [uv](https://docs.astral.sh/uv/). There are two installs:
 
-- **with `[inference]`**: everything, including Beat This! and PyTorch (CPU), so the download is large.
-  Needed to analyse audio (`forro-beats beats`, and `forro-beats mixxx` without `--beats-dir`).
+- **with `[beats]`**: everything, including Beat This! and PyTorch (CPU), so the download is large.
+  Needed to analyse audio (`forro-beats beats`, `forro analyze --with beats`, and `forro-beats mixxx`
+  without `--beats-dir`). `[inference]` is the older name of the same extra and still works.
 - **core** (no extra): reading and writing Mixxx libraries, `forro doctor`, and `forro-beats mixxx
   --beats-dir` with beats computed elsewhere. No PyTorch. Use this in a notebook or on a machine that
   only applies grids.
@@ -21,13 +22,13 @@ You need [uv](https://docs.astral.sh/uv/). There are two installs:
 In PowerShell:
 
 ```powershell
-uv tool install --python 3.13 "C:\path\to\forro_beats-0.1.0.dev0-py3-none-any.whl[inference]"
+uv tool install --python 3.13 "C:\path\to\forro_beats-0.1.0.dev0-py3-none-any.whl[beats]"
 forro-beats --help
 ```
 
-Leave out `[inference]` for the core install. In a notebook or any other Python environment,
+Leave out `[beats]` for the core install. In a notebook or any other Python environment,
 `pip install forro_beats-0.1.0.dev0-py3-none-any.whl` gives the core install. A command that needs a model
-without the extra stops with a message that says to install `forro-beats[inference]`.
+without the extra stops with a message that says which extra to install.
 
 If PowerShell does not find `forro-beats`, run `uv tool update-shell` and open a new terminal. Python
 3.13 is the version it was tested with. The package installs two names for the same command:
@@ -323,6 +324,57 @@ by an audio digest have no Spotify ID or ISRC and are left out of an export.
 | `theme`, `theme_secondary`, `rhythm` | string |
 | `grid` | `{"version": "BeatMap-1.0" or "BeatGrid-2.0", "sample_rate", "lag_frames", "bpm", "bpm_lock" (0/1), "sub_version", "frames": [...]}` for a BeatMap or `"first_frame"` for a BeatGrid; frames as Mixxx stores them, `lag_frames` the decoder offset of the file they were measured on (see The MP3 offset), `null` when unknown |
 
+### Analyzers: `forro analyze`
+
+An analyzer turns an audio file into facts. `forro analyze` runs analyzers on files, or on every file
+of a library, and records the results in the catalog:
+
+```bash
+forro analyze --with beats track1.ogg track2.ogg
+forro analyze --with beats --model ~/models/forro-ft1.ckpt --db ~/.mixxx/mixxxdb.sqlite
+forro analyze --with beats --target main --jobs 2
+```
+
+Each file is named as the importers name it: by its `SPOTIFY_URI` tag, else its `ISRC` tag, else its
+audio digest. Results are cached per analyzer, analyzer version and audio digest (in `analyses` next to
+the beats cache), so re-tagged, moved or duplicate files are not analysed again; `--force` analyses
+again. A fact gets the source `<analyzer>:<version>`, where the version names the analyzer's code and its
+model, so results of another model or forro-beats version are kept apart. `--jobs N` analyses N files in
+parallel processes. Settings per analyzer go into the config file:
+
+```toml
+[analyze.beats]
+model = "~/models/forro-ft1.ckpt"   # --model overrides it
+```
+
+| Analyzer | Extra | Facts (measured) |
+|---|---|---|
+| `beats` | `[beats]` | `beats`: `{"times": [...], "numbers": [...] or null}`, Beat This!'s beats in seconds and their numbers in the bar; `grid`: the grid `forro-beats mixxx` would write for a track that has none (same halving and skips, same blob and sub_version), measured on this file, so `sync` writes it byte for byte into a library with the same file |
+
+An analyzer whose extra is missing stops with the install hint (exit code 2) before anything is read.
+A track without a grid (too few beats, irregular halving, unknown MP3 offset) still gets its `beats`;
+the summary counts why.
+
+**Analyzers from other packages.** A Python package can add analyzers through the entry point group
+`forro_beats.analyzers`:
+
+```toml
+# the other package's pyproject.toml
+[project.entry-points."forro_beats.analyzers"]
+stems = "forro_stems.analyzer:StemsAnalyzer"
+```
+
+The entry point names a factory (usually a class) that takes the settings dict (`[analyze.<name>]` plus
+`--model`) and returns an object with `name`, `version`, `fields` (the fact fields it may return),
+`extra`, `check()` (None when it can run, else what to install) and `analyze(path, ctx)` returning
+`{field: (value, kind)}`. Subclass `forro_beats.analyzers.Analyzer` for the defaults; `ctx` carries
+the file's catalog key, audio digest, decoder offset, sample rate and duration. Then `forro analyze
+--with stems` runs it. A built-in name cannot be taken.
+
+**Programs in other languages or under other licences** need no plug-in: let them write a facts CSV
+(above) and import it with `forro catalog-import-facts`. The catalog keeps their facts apart by
+`source`.
+
 ### `forro sync`
 
 ```bash
@@ -364,7 +416,7 @@ Build and update the catalog where the analysis runs (run the importers, or let 
 facts CSVs and import them, then `forro catalog-status` to check). Then, on the machine with the Mixxx
 library:
 
-1. Install the core package, without `[inference]`: sync needs no PyTorch.
+1. Install the core package, without `[beats]`: sync needs no PyTorch.
    `uv tool install --python 3.13 C:\path\to\forro_beats-0.1.0.dev0-py3-none-any.whl`
 2. `forro doctor`: it should find Mixxx and the library, and say whether it may write to it.
 3. Copy `catalog.sqlite` over (a USB stick will do; it holds no paths). On Windows its default place is
