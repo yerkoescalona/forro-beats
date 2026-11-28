@@ -456,3 +456,12 @@ Music folders can differ between the machines: files are found by their tags or 
 Two systems on one computer (a dual boot) that cannot read each other's disks are two machines: copy the
 catalog across by hand, on a stick or through a cloud folder, after each update. The copy is a snapshot;
 importing on one side does not change the other, so import in one place only.
+
+## Licence
+
+forro-beats is released under the [MIT licence](LICENSE).
+
+The optional extras install third-party software under their own terms: Beat This! (MIT) and its
+pretrained models; Demucs (MIT code; its authors describe the licence of the pretrained weights as
+unclear); mutagen (GPL-2.0-or-later), used by the stems analyzer to copy tags. None of them is
+bundled with this package.

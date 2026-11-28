@@ -3,6 +3,8 @@ name = "forro-beats"
 version = "0.1.0.dev0"
 description = "Beat and downbeat tracking for forró, and beat grids for DJ software"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
     "numpy>=1.26",
