@@ -35,6 +35,7 @@ nav:
   - Logging Mixxx's changes: triggers.md
   - Catalog and facts: catalog.md
   - Analyzers: analyzers.md
+  - The forro-ft1 model: model.md
   - Sync and other machines: sync.md
   - Other commands: commands.md
   - Licence: licence.md
