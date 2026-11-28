@@ -28,6 +28,7 @@ theme:
 
 nav:
   - Home: index.md
+  - Português: pt.md
   - Install: install.md
   - Check the setup: doctor.md
   - Configuration: config.md

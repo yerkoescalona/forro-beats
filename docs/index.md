@@ -28,6 +28,20 @@ forro-beats mixxx --apply    # writes, with Mixxx closed
 
 Start with [Install](install.md), then [Beat grids for Mixxx](grids.md).
 
+## Model and citation
+
+[![Model DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24629152.svg)](https://doi.org/10.5281/zenodo.24629152)
+
+The fine-tuned model `forro-ft1` is published on Zenodo:
+[10.5281/zenodo.24629152](https://doi.org/10.5281/zenodo.24629152). See [the model page](model.md)
+for what it is, its results and how to download and check it.
+
+To cite the software, use the "Cite this repository" button on
+[GitHub](https://github.com/yerkoescalona/forro-beats) (from `CITATION.cff`). Releases of the
+software will get their own Zenodo DOI.
+
+Em português: veja [Português](pt.md).
+
 ## Status
 
 Version 0.1.0, MIT licence. Tested on Debian 13 with Mixxx 2.5 and 2.6; the Windows path is used
