@@ -259,15 +259,18 @@ def add_analyze(sub):
                        description="Each file is named in the catalog by its SPOTIFY_URI tag, else its ISRC tag, "
                                    "else a digest of its audio. Results are cached per analyzer version and "
                                    "audio digest, so re-tagged, moved or duplicate files are not analysed again. "
-                                   "Facts get the source <analyzer>:<version>. Built-in analyzer: beats (Beat "
-                                   "This! beats and the grid forro-beats would write; needs the beats extra). "
+                                   "Facts get the source <analyzer>:<version>. Built-in analyzers: beats (Beat "
+                                   "This! beats and the grid forro-beats would write; needs the beats extra) and "
+                                   "stems (a Demucs Song.stem.mp4 next to each file, never overwriting one; needs "
+                                   "the stems extra and ffmpeg). "
                                    "Settings per analyzer: [analyze.<name>] in the config file.")
     p.add_argument("files", nargs="*", type=Path, metavar="FILE", help="audio files")
     p.add_argument("--with", dest="analyzers", required=True, action="append", metavar="NAME[,NAME]",
                    help="the analyzers to run (repeatable)")
     add_catalog(p)
     p.add_argument("--model", help="model of the analyzer (one analyzer only); beats: a Beat This! checkpoint "
-                                   "file or name (default: the config's [analyze.beats] model, else final0)")
+                                   "file or name (default: the config's [analyze.beats] model, else final0); stems: a "
+                                   "Demucs model name (default htdemucs)")
     p.add_argument("--force", action="store_true", help="analyse again instead of using cached results")
     p.add_argument("--jobs", type=int, default=1, metavar="N", help="files analysed in parallel (default: 1)")
     add_library(p)

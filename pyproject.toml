@@ -13,6 +13,7 @@ dependencies = [
 [project.optional-dependencies]
 beats = ["beat-this==1.1.0"]
 inference = ["forro-beats[beats]"]  # the earlier name of the beats extra
+stems = ["demucs==4.1.0", "mutagen>=1.47"]  # torch comes with demucs; ffmpeg must be on the PATH
 
 [project.scripts]
 forro-beats = "forro_beats.cli:main"

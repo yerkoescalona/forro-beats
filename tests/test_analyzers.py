@@ -55,12 +55,13 @@ def wav(path, seconds=200.0, rate=8000):
 
 
 def test_registry_has_beats_and_entry_points(monkeypatch):
-    third = EntryPoint("stems", "forro_beats.analyzers.base:Analyzer", registry.GROUP)
+    third = EntryPoint("loudness", "forro_beats.analyzers.base:Analyzer", registry.GROUP)
     clash = EntryPoint("beats", "forro_beats.analyzers.base:Analyzer", registry.GROUP)
     monkeypatch.setattr(registry, "entry_points", lambda group: [third, clash] if group == registry.GROUP else [])
     known = REAL_AVAILABLE()
     assert known["beats"].value == "forro_beats.analyzers.beats:BeatsAnalyzer"
-    assert known["stems"] is third
+    assert known["loudness"] is third
+    assert known["stems"].value == "forro_beats.analyzers.stems:StemsAnalyzer"
     assert isinstance(registry.load("beats", {"model": "x.ckpt"}), beats_analyzer.BeatsAnalyzer)
     with pytest.raises(registry.UnknownAnalyzer):
         registry.load("nope")
@@ -243,6 +244,7 @@ def test_framework_imports_without_torch():
     import subprocess
     import sys
 
-    code = ("import sys, forro_beats.cli, forro_beats.analyzers.run, forro_beats.analyzers.beats; "
-            "assert not {'torch', 'beat_this'} & set(sys.modules), sorted(sys.modules)")
+    code = ("import sys, forro_beats.cli, forro_beats.analyzers.run, forro_beats.analyzers.beats, "
+            "forro_beats.analyzers.stems; "
+            "assert not {'torch', 'beat_this', 'demucs', 'mutagen'} & set(sys.modules), sorted(sys.modules)")
     subprocess.run([sys.executable, "-c", code], check=True)

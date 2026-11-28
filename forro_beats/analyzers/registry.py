@@ -4,7 +4,8 @@ group forro_beats.analyzers (name = "module:Factory")."""
 from importlib.metadata import EntryPoint, entry_points
 
 GROUP = "forro_beats.analyzers"
-BUILTIN = {"beats": "forro_beats.analyzers.beats:BeatsAnalyzer"}
+BUILTIN = {"beats": "forro_beats.analyzers.beats:BeatsAnalyzer",
+           "stems": "forro_beats.analyzers.stems:StemsAnalyzer"}
 
 
 class UnknownAnalyzer(KeyError):
