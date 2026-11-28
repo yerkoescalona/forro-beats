@@ -1,0 +1,15 @@
+cff-version: 1.2.0
+message: "If you use forro-beats, please cite it as below."
+title: "forro-beats: analysing forró for DJ software"
+type: software
+authors:
+  - family-names: Escalona
+    given-names: Yerko
+license: MIT
+repository-code: "https://github.com/yerkoescalona/forro-beats"
+version: 0.1.0
+keywords:
+  - forró
+  - beat tracking
+  - music information retrieval
+  - Mixxx

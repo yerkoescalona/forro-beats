@@ -1,0 +1,20 @@
+{
+  "title": "forro-beats: analysing forró for DJ software",
+  "description": "Tools that analyse forró recordings and write the results into DJ software: Beat This! beat grids with forró-specific rules, Demucs stems, and a catalog of per-track facts synced into Mixxx libraries through a guarded writer.",
+  "upload_type": "software",
+  "creators": [
+    {
+      "name": "Escalona, Yerko"
+    }
+  ],
+  "license": "mit",
+  "keywords": [
+    "forró",
+    "beat tracking",
+    "music information retrieval",
+    "Mixxx",
+    "DJ",
+    "Beat This!",
+    "stems"
+  ]
+}
