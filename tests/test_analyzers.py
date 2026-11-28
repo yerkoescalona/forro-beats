@@ -6,6 +6,7 @@ import pytest
 import soundfile as sf
 from conftest import FakeProvider, add_track, make_db, ogg_tagged, steady_beats
 
+from forro_beats import __version__
 from forro_beats import cli
 from forro_beats.analyzers import AnalysisError, Analyzer, beats as beats_analyzer, cache, registry, run
 from forro_beats.beatfile import Beats
@@ -180,10 +181,10 @@ def test_version_names_checkpoint_by_content(tmp_path):
     ckpt = tmp_path / "forro-ft1.ckpt"
     ckpt.write_bytes(b"weights")
     v1 = beats_analyzer.BeatsAnalyzer({"model": str(ckpt)}).version
-    assert v1.startswith("forro-ft1.") and v1.endswith("/0.1.0.dev0")
+    assert v1.startswith("forro-ft1.") and v1.endswith(f"/{__version__}")
     ckpt.write_bytes(b"other weights")
     assert beats_analyzer.BeatsAnalyzer({"model": str(ckpt)}).version != v1
-    assert beats_analyzer.BeatsAnalyzer({}).version == "final0/0.1.0.dev0"
+    assert beats_analyzer.BeatsAnalyzer({}).version == f"final0/{__version__}"
 
 
 def test_check_names_the_extra(monkeypatch, tmp_path):

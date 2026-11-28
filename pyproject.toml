@@ -1,6 +1,6 @@
 [project]
 name = "forro-beats"
-version = "0.1.0.dev0"
+version = "0.1.0"
 description = "Beat and downbeat tracking for forró, and beat grids for DJ software"
 readme = "README.md"
 license = "MIT"

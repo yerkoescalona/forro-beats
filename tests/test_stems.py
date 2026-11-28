@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
+from forro_beats import __version__
 from forro_beats import cli
 from forro_beats.analyzers import AnalysisError, run
 from forro_beats.analyzers import stems as stems_analyzer
@@ -247,7 +248,7 @@ def test_check_version_and_settings(monkeypatch):
     assert stems_analyzer.StemsAnalyzer({}).check() is None
     assert "codec" in stems_analyzer.StemsAnalyzer({"codec": "mp3"}).check()
     a = stems_analyzer.StemsAnalyzer({"model": "htdemucs_ft", "codec": "alac", "out_dir": "~/stems"})
-    assert a.version == "htdemucs_ft/alac/0.1.0.dev0" and stems_analyzer.StemsAnalyzer({}).version.startswith("htdemucs/aac/")
+    assert a.version == f"htdemucs_ft/alac/{__version__}" and stems_analyzer.StemsAnalyzer({}).version.startswith("htdemucs/aac/")
     assert a.out_dir.is_absolute() and a.destination(a.out_dir / "x" / "Song.ogg") == a.out_dir / "Song.stem.mp4"
 
 

@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 from conftest import FakeProvider, add_track, make_db, mp3_bytes, steady_beats
 
+from forro_beats import __version__
 from forro_beats.beatfile import Beats
 
 from forro_beats.mixxx import gateway
@@ -13,7 +14,7 @@ from forro_beats.mixxx.proto import BEAT_GRID, BEAT_MAP, decode, encode_beat_gri
 from forro_beats.mixxx.writer import (Options, blob_sha, build_changeset, plan_library, plan_track, stored_values,
                                       write_plan)
 
-OURS = "beat_this=fake|forro_beats=0.1.0.dev0"
+OURS = f"beat_this=fake|forro_beats={__version__}"
 
 
 def ours(p, halved=False):
